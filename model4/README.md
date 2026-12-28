@@ -21,7 +21,7 @@ Then open http://127.0.0.1:5004. It runs on your computer only and can't be reac
 
 The models learn from the training years you choose. The years after them are simulated without looking at what happened, next to the real numbers. Then comes the forecast. You can:
 
-- choose any country and its training years (at least 10)
+- choose any country and its training years. All years since 1960 is the standard and works best; 10 is the least
 - choose one or more models. The result is their average
 - choose the number of runs, from 20 to 5,000. More runs give steadier ranges, not a more accurate middle
 - show single runs, each model, or give the simulation the actual world growth and oil price
@@ -44,8 +44,8 @@ For a country that isn't in the sources, use the commands below.
 ## Models, training years and runs
 
 ```bash
-python -m model4.models India --train 1975 2000                              # train, simulate 2000 to today, compare
-python -m model4.models India --train 1975 2000 --models boosted --runs 2000
+python -m model4.models India --train 1960 2000                              # train, simulate 2000 to today, compare
+python -m model4.models India --train 1960 2000 --models boosted --runs 2000
 python -m model4.models India                                                # forecast
 python -m model4.models --check                                              # how often the 80% ranges were right
 ```
@@ -75,10 +75,13 @@ Which years they fall in is random: no model can know in 1975 that Covid comes i
 - In the 76 training countries, only the averages that include the economic model beat it by a few percent. The learned models alone were worse there after 10 years.
 - No model is best everywhere. For 2000-2025, boosted trees come closest for China, the economic model for Germany and Brazil.
 - Reality was inside the 80% range 81% of the time in 112 countries, with ranges made from the other countries, and 79 to 80% for GDP up to 40 years ahead. In all 211 countries that can be simulated, small islands included, it was 74%.
+- Training on fewer years usually makes the learned models worse. After 10 years of training, 80% of the misses of boosted trees reached about 10% further on average, and those of the standard choice about 4%. The 80% ranges are widened to match, and the web app says so.
+  In the 36 test countries, with the widening learned from the other 76, this brought boosted trees from 71% back to 75% inside the range, the same as with full training there.
+- Spending adds up to GDP in every model. This makes the results fit together; it did not make them more accurate on average.
 - Correcting a model by its own misses in the training years was tried too. It made later GDP worse, so it is left out.
 - Over 40 to 50 years the learned models can go too far, mostly for credit and trade. Credit in the USA from 1975 reaches 400% of GDP.
 
-After changing a model, run `python -m model4.models --rebuild` (about 6 minutes). Trained models are kept in `data/cache/trained`, which is safe to delete.
+After changing a model, run `python -m model4.models --rebuild` (about 11 minutes). Trained models are kept in `data/cache/trained`, which is safe to delete.
 
 ## Country data
 
@@ -230,28 +233,20 @@ python -m model4.forecast India --investment 5 --oil 50     # your own changes (
 python -m model4.forecast --check                           # how often the 80% ranges were right
 ```
 
-`--export FILE` saves every year with its range. Forecasts start from the country's own recent growth: half of the gap between that and the model's
+This is the same forecast as in the web app: the average of the economic model and boosted trees, trained on all years. `--models` chooses others, and `--models economic` gives the economic model alone.
+`--export FILE` saves every year with its range. In the economic model, forecasts start from the country's own recent growth: half of the gap between that and the model's
 growth is carried over, and the push fades by 20% a year. This was chosen on the 76 training countries, where it cut the average GDP error by about 4%.
 
 ### The 80% ranges
 
-The ranges come from 112 countries' past forecasts (start years 1970 to 2020, 1 to 10 years ahead), always leaving out the country being forecast. They are wider for countries whose
-numbers swing more. A forecast from a past year uses only errors known by then.
+The ranges come from past simulations of 112 countries (start years 1975 to 2020, up to 50 years ahead), always leaving out the country being simulated. They are wider for countries whose numbers swing more.
 
-These are the ranges of the economic model in `model4.forecast`. The web app uses the runs described above.
-
-| Test | Reality inside the range |
-|---|---|
-| Each country tested with ranges made from the others | 80% |
-| The same, with errors known by 2010 and forecasts made in 2010 or later | 84% |
-
-The first version used the 76 training countries only and failed: just 73% for the 36 test countries (67% for GDP), which are more turbulent. That is why all 112 are used now.
-It also means the 36 are no longer a fully separate test of the ranges, though each country is still tested without its own errors.
-
-- The 80% is an average. For GDP it was 71% in the 36 more turbulent countries and 83% in the other 76.
+- Each country was tested with ranges made from the others: 81% of all measured values were inside, and 80% for GDP at 5, 10, 20 and 40 years ahead.
+- The 80% is an average. Countries hit by wars or crises miss more often.
 - Each range is for one result at a time. All of them being right at once is less likely than 80%.
 - Government debt has few measured cases, so its range is very wide and rough.
-- After changing the model, run `python -m model4.forecast --rebuild` (about 4 minutes). A test fails if you forget.
+- With `--from`, the forecast itself uses nothing later than that year, but the width of the range is learned from other countries' errors up to today.
+- After changing a model, run `python -m model4.models --rebuild`. A test fails if you forget.
 
 ### Scenarios
 

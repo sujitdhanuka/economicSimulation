@@ -43,16 +43,22 @@ def test_page_loads(client):
 
 
 def test_results_match_the_commands(plain):
-    past, future = compare("India", 1975, settings=FORECAST), forecast("India")
+    past, future = compare("India", 1975, settings=FORECAST), forecast("India", models=["economic"], runs=200)
     assert plain["years"] == list(range(1960, 2036)) and plain["last"] == 2025
     assert plain["series"]["exports"]["sim"][65] == pytest.approx(past.blind.exports[2025], rel=1e-5)
     assert plain["series"]["gdp_real"]["actual"][15] == plain["series"]["gdp_real"]["sim"][15] == pytest.approx(100)
     assert plain["series"]["inflation"]["forecast"][75] == pytest.approx(future.table.inflation[2035], rel=1e-5)
-    assert plain["summary"]["high"] == pytest.approx(future.growth()[2], abs=0.8)  # made in another way, but about the same
+    assert plain["summary"]["high"] == pytest.approx(future.growth()[2], abs=0.001)
     assert plain["summary"]["forecast"] == pytest.approx(future.growth()[0], abs=0.001)
     assert plain["summary"]["actual"] == pytest.approx(past.growth()["actual"], abs=0.001)
     assert all(len(line) == 76 for s in plain["series"].values() for line in s.values())
     assert plain["series"]["lending_rate"]["actual"][65] is None  # an estimate must not look like a fact
+
+
+def test_the_page_and_the_command_give_the_same_forecast(client):
+    page, command = client.post("/api/run", json={"country": "IND", "start": 2000}).json, forecast("India")
+    assert page["train"] == 1960 and page["models"] == list(command.models) and page["summary"]["wider"] == 0
+    assert [page["summary"][k] for k in ("forecast", "low", "high")] == pytest.approx(command.growth(), abs=0.001)
 
 
 def test_every_editable_value_works(client, india):

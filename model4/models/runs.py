@@ -5,12 +5,18 @@ from pathlib import Path
 
 import numpy as np
 
-from ..forecast.ranges import SWING_LIMITS, SWING_WEIGHT
-from .panel import NAMES
+from ..forecast.past_errors import RESULTS
+from .panel import FIRST, NAMES
 
 FILE = Path(__file__).parent / "past_errors.npz"
 MINIMUM_CASES = 60
 COVERAGE = 0.8
+SWING_LIMITS = (0.4, 2.5)  # a country's swings compared with the typical country's
+# Chosen on the training countries. It didn't help for these two
+SWING_WEIGHT = {name: 0.0 if name in ("government_debt", "lending_rate") else 0.5 for name in RESULTS}
+WINDOWS = (10, 15, 25, 40)  # lengths of the training period for which the extra error was measured
+PERIODS = ((1, 5), (6, 15), (16, 50))  # years ahead
+MOST_WIDER = 2.0
 WEIGHT = np.array([SWING_WEIGHT[n] for n in NAMES])
 POOL = 2000
 
@@ -20,13 +26,30 @@ def load_errors():
     """errors: model x country x start x years ahead x result, reality minus simulation. swing: country x start x result"""
     with np.load(FILE) as saved:
         return dict(models=list(saved["models"]), countries=list(saved["countries"]), starts=list(saved["starts"]), errors=saved["errors"].astype(np.float32),
-                    swing=saved["swing"].astype(float))
+                    swing=saved["swing"].astype(float), groups=list(saved["groups"]), wider=saved["wider"].astype(float))
 
 
-def save_errors(models, countries, starts, errors, swing):
+def save_errors(models, countries, starts, errors, swing, groups, wider):
     buffer = io.BytesIO()
-    np.savez_compressed(buffer, models=models, countries=countries, starts=starts, errors=errors.astype(np.float16), swing=swing.astype(np.float32))
+    np.savez_compressed(buffer, models=models, countries=countries, starts=starts, errors=errors.astype(np.float16), swing=swing.astype(np.float32),
+                        groups=groups, wider=wider.astype(np.float32))
     FILE.write_bytes(buffer.getvalue())
+
+
+def wider(models, first, start, years):
+    """How much larger the errors are than after training on all years since 1960. Year ahead x result, 1 = the same"""
+    saved, name = load_errors(), "+".join(models)
+    if name not in saved["groups"] or first <= FIRST:  # the economic model alone doesn't depend on the training years
+        return np.ones((years, len(NAMES)))
+    table, longest = saved["wider"][saved["groups"].index(name)], start - FIRST
+    use = [i for i, w in enumerate(WINDOWS) if w < longest]
+    if not use:
+        return np.ones((years, len(NAMES)))
+    spots, length = np.log([*(WINDOWS[i] for i in use), longest]), np.log(start - first)
+    known = np.concatenate([table[use], np.ones_like(table[:1])])  # training length x period x result
+    now = np.array([[np.interp(length, spots, known[:, p, j]) for j in range(known.shape[2])] for p in range(len(PERIODS))])
+    middle = [np.sqrt(a * b) for a, b in PERIODS]
+    return np.column_stack([np.interp(np.log(np.arange(1, years + 1)), np.log(middle), now[:, j]) for j in range(now.shape[1])])
 
 
 class PastErrors:

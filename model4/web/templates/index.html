@@ -12,7 +12,7 @@
   <h1>Country growth simulator</h1>
   <form id="controls">
     <label>Country <select id="country"></select></label>
-    <label title="All models learn from what happened in these years">Train on <input id="train" type="number" step="1" min="{{ setup.first }}" value="1975"></label>
+    <label title="All models learn from what happened in these years">Train on <input id="train" type="number" step="1" min="{{ setup.first }}" value="{{ setup.first }}"></label>
     <label title="The simulation starts here and is told nothing later">to <input id="start" type="number" step="1" value="2000"></label>
     <label>Forecast years <input id="years" type="number" min="1" max="{{ setup.years }}" step="1" value="{{ setup.years }}"></label>
     <label title="More runs give steadier ranges">Runs <input id="count" type="number" min="{{ setup.runs[0] }}" max="{{ setup.runs[1] }}" step="1" value="500"></label>

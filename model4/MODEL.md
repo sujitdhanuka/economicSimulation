@@ -114,7 +114,9 @@ oil effect = oil_effect × (income from natural resources − 5% of GDP, if posi
 
 Forecasts use `momentum` = 0.5: half of the gap between recent growth (the mean of the last 5 and 10 years) and the model's first-year growth is added, and fades by 20% a year.
 
-The 80% range is the middle 80% of the model's errors in past forecasts of other countries, for the same number of years ahead. Errors are measured on a log, logit or similar scale. They are first divided by
+The standard forecast is the average of this model and the boosted trees described below.
+
+The 80% range is the middle 80% of the errors in past simulations of other countries, for the same number of years ahead. Errors are measured on a log, logit or similar scale. They are first divided by
 √(how much that result usually swings in the country / in the typical country), kept between √0.4 and √2.5, and then multiplied back for the country being forecast. Government debt and the lending rate skip this step.
 
 ## The learned models
@@ -135,11 +137,26 @@ At most 12,000 examples are used, and the most extreme 1% at each end are capped
 GDP per head is GDP divided by population. Changed starting values, scenarios and world growth have the effect that the economic model finds.
 Several models are averaged on the scale used for errors: logs for amounts, logit for shares.
 
+**Spending adds up to GDP.** The learned models know nothing of this rule, so their results are corrected every year, for each model, for the average and for the single runs shown:
+
+```
+total = consumption + investment + government + exports − imports
+g = (100 + 0.8^years × (total at the start − 100) − total) / (consumption + investment + government + exports + imports)
+consumption, investment, government and exports × (1 + g), imports × (1 − g)
+```
+
+If the published start-year figures don't add up, that gap fades by 20% a year, as in the economic model. The correction makes the parts fit together. It does not make them more accurate on average:
+in past simulations the errors stayed within about 1% of what they were, apart from the neural network, which gained up to 3% after 20 to 30 years in the test countries.
+The ranges are measured for each result separately, so their ends don't add up. The current account, debt and credit of the learned models are not tied to the rest.
+
 ### Runs
 
 A run = the average of the models + a past error path. An error path is reality minus simulation, year by year, from one of about 1,000 past simulations of other countries.
 If more years are needed, another path follows. The paths are scaled so that the middle 80% match the measured errors for that many years ahead, and are wider for countries whose numbers swing more.
 Beyond the years that could be measured, the width grows with the square root of time.
+
+**Short training periods.** The errors are measured after training on all years since 1960. The learned models were also trained on the last 10, 15, 25 and 40 years before each start.
+Where 80% of the misses then reached further, the range is made wider by the same factor, by group of models, result and time ahead (at most 2 times). Lengths in between are interpolated.
 
 ## All settings
 

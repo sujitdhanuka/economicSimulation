@@ -94,6 +94,8 @@ th { font-weight: 600; vertical-align: bottom; }
 thead th { white-space: normal; }
 th:first-child, td:first-child { text-align: left; padding-left: 0; }
 #table th:first-child, #table-next th:first-child { position: sticky; left: 0; background: var(--surface); white-space: normal; min-width: 130px; }
+#short { margin: 0; }
+#short button { margin-left: 6px; }
 #table-next-text { margin-top: 22px; }
 td small { color: var(--ink-2); }
 .pair { display: grid; grid-template-columns: repeat(auto-fit, minmax(480px, 1fr)); gap: 0 16px; margin-top: 0; }

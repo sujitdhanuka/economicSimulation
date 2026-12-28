@@ -13,7 +13,7 @@ from ..engine.history import actual_values
 from ..forecast import PRESETS, Scenario
 from ..forecast.past_errors import FORECAST, RESULTS, YEARS, to_scale
 from ..forecast.scenarios import LIMITS
-from ..models import DEFAULT, EXAMPLES, FIRST, MODELS, RUNS, SHORTEST_TRAINING, check_models, simulate_future, simulate_past
+from ..models import DEFAULT, EXAMPLES, FIRST, MODELS, RUNS, SHORTEST_TRAINING, check_models, simulate_future, simulate_past, wider
 from .inputs import describe, to_overrides
 
 app = Flask(__name__)
@@ -151,7 +151,7 @@ def run():
         data = _country(code)
         first, last = _years(data)
         start = _whole(body.get("start"), "The last training year", first, last - 1)
-        train = _whole(body.get("train", max(start - 25, FIRST)), "The first training year", FIRST, start - SHORTEST_TRAINING)
+        train = _whole(body.get("train", FIRST), "The first training year", FIRST, start - SHORTEST_TRAINING)
         ahead = _whole(body.get("years", YEARS), "The forecast length", 1, YEARS)
         count = _whole(body.get("runs", 500), "The number of runs", *RUNS)
         models, guided = body.get("models", list(DEFAULT)), body.get("guided", False)
@@ -198,6 +198,7 @@ def run():
                    trend=accounts.growth().get("baseline"), forecast=future.growth(), low=future.growth(future.low), high=future.growth(future.high),
                    normal=normal.growth() if normal else None, inside=_inside(past, actual),
                    gdp_change=100 * (future.table.gdp_real[future.end] / normal.table.gdp_real[future.end] - 1) if normal else None,
+                   wider=100 * (wider(models, train, start, last - start).mean() - 1),  # % larger misses after a short training, all results
                    official_population=data.values.population.get(future.end, np.nan))
     summary = {k: None if x is None or not np.isfinite(x) else round(float(x), 3) for k, x in summary.items()}
     compared = [dict(name=m, growth=round(past.growth(t), 3), forecast=round(future.growth(future.models[m]), 3), **_closeness(t, actual, start, last))

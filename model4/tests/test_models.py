@@ -1,5 +1,6 @@
 """Tests for the learned models, training years and repeated runs. They never go online."""
 import numpy as np
+import pandas as pd
 import pytest
 
 from model4.calibration.groups import FINAL_TEST, TRAINING
@@ -9,7 +10,8 @@ from model4.forecast.past_errors import FORECAST
 from model4.forecast.scenarios import Scenario
 from model4.models import MODELS, learned, panel, simulate_future, simulate_past, testing
 from model4.models.panel import NAMES
-from model4.models.runs import PastErrors, load_errors
+from model4.models.runs import MOST_WIDER, PastErrors, load_errors, wider
+from model4.models.simulator import SECTORS, add_up
 
 
 @pytest.fixture(autouse=True)
@@ -61,6 +63,40 @@ def test_results_fit_together(india):
         assert np.allclose(t.gdp_per_head * t.population / t.gdp_real, (t.gdp_per_head * t.population / t.gdp_real).iloc[0], rtol=1e-6)
     gdp, head, people = (india.runs[:, :, NAMES.index(n)] for n in ("gdp_real", "gdp_per_head", "population"))
     assert np.allclose(head * people / gdp, (head * people / gdp)[:, :1], rtol=1e-6)
+
+
+def spending(t):
+    return t.household_consumption + t.fixed_investment + t.government_consumption + t.exports - t.imports
+
+
+def test_spending_adds_up_to_gdp(india):
+    future = simulate_future("Viet Nam", models=list(MODELS), runs=50)
+    for s in (india, future):
+        runs = [pd.DataFrame(r, s.table.index, NAMES) for r in s.runs]
+        for t in (s.table, *s.models.values(), *runs):
+            total = spending(t)
+            assert np.allclose(total, 100 + (total.iloc[0] - 100) * 0.8 ** np.arange(len(t)), atol=0.1)  # a gap in the published figures fades
+            assert t[SECTORS].min().min() > 0 and t.imports.min() > 0
+
+
+def test_adding_up_moves_every_part_by_the_same_percentage():
+    before = pd.Series(0.0, NAMES)
+    before[["household_consumption", "fixed_investment", "government_consumption", "exports", "imports"]] = 70, np.log(30), np.log(12), np.log(50), np.log(40)
+    start = before.copy()
+    start["household_consumption"] = 48  # adds up to 100
+    after = pd.Series(add_up(np.stack([start, before]))[1], NAMES)
+    assert after.household_consumption / 70 == pytest.approx(np.exp(after.exports) / 50) == pytest.approx(2 - np.exp(after.imports) / 40)
+    assert after.gdp_real == 0 and after.household_consumption < 70
+
+
+def test_short_training_makes_the_ranges_wider():
+    full, short = (simulate_past("India", first, 2000, 2005, ["boosted"], 1000) for first in (1960, 1990))
+    width = [np.log(s.high.gdp_real / s.low.gdp_real)[2005] for s in (full, short)]
+    assert width[1] > 1.02 * width[0]
+    models = ("economic", "boosted")
+    assert (wider(models, 1960, 2000, 30) == 1).all() and (wider(("economic",), 1990, 2000, 30) == 1).all()
+    ten, later = wider(models, 1990, 2000, 30), wider(models, 1970, 2000, 30)
+    assert ten.shape == (30, len(NAMES)) and ten.min() >= 1 and ten.max() <= MOST_WIDER and ten.mean() > later.mean()
 
 
 def test_ranges_and_runs(india):

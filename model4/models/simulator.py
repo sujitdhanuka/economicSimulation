@@ -10,8 +10,8 @@ from ..engine.growth import simulate
 from ..forecast.past_errors import FORECAST, from_scale, to_scale, usual_swing
 from ..forecast.scenarios import Scenario, apply, outside_path
 from . import learned
-from .panel import NAMES, history
-from .runs import PastErrors
+from .panel import NAMES, history, load_panel
+from .runs import PastErrors, wider
 
 MODELS = {
     "economic": ("Economic model", "Growth theory: capital, workers, skills and productivity, with balanced accounts"),
@@ -25,6 +25,9 @@ RUNS = (20, 5000)
 EXAMPLES = 5
 GDP, HEAD, PEOPLE = learned.GDP, learned.HEAD, learned.PEOPLE
 SECTORS = ["agriculture", "industry", "services"]
+SPENDING = [NAMES.index(n) for n in ("household_consumption", "fixed_investment", "government_consumption", "exports", "imports")]
+GAP_FADE = 0.8  # part of a gap in the published figures that is left a year later
+SIGN = np.array([1, 1, 1, 1, -1])  # imports are bought from others, so they are taken off
 
 
 @dataclass
@@ -71,8 +74,27 @@ def _scaled(table):
     return np.column_stack([to_scale(n, table[n].to_numpy(float)) for n in NAMES])
 
 
+def _scaled_levels(levels):
+    return np.stack([to_scale(n, levels[..., j]) for j, n in enumerate(NAMES)], axis=-1)
+
+
 def _levels(scaled):
     return np.stack([from_scale(n, scaled[..., j]) for j, n in enumerate(NAMES)], axis=-1)
+
+
+def add_up(scaled):
+    """Make spending add up to GDP: consumption + investment + government + exports - imports = 100% of GDP.
+
+    scaled: ... x year x result, starting with the start year. Published figures don't always add up. As in the economic model, that
+    gap fades. Every part changes by the same percentage: up when too little is spent, with imports going down, and the other way around"""
+    parts = np.stack([from_scale(NAMES[j], scaled[..., j]) for j in SPENDING], axis=-1)
+    total = (parts * SIGN).sum(axis=-1)
+    target = 100 + (total[..., :1] - 100) * GAP_FADE ** np.arange(total.shape[-1])
+    share = np.clip((target - total) / parts.sum(axis=-1), -0.9, 0.9)
+    out = scaled.copy()
+    for k, j in enumerate(SPENDING):
+        out[..., j] = np.where(np.isfinite(share), to_scale(NAMES[j], parts[..., k] * (1 + SIGN[k] * share)), scaled[..., j])
+    return out
 
 
 def _table(scaled, years, total):
@@ -102,24 +124,29 @@ def simulate_models(known, start, end, models=DEFAULT, runs=500, first=learned.F
         effect = central["economic"] - _scaled(base)
         past = history(plain or known, first, start)[None]
         for m in others:
-            change = learned.path(learned.train(m, first, start), past, end - start)[0]
+            change = learned.path(learned.train(m, first, min(start, learned.FIRST + load_panel().values.shape[1] - 1)), past, end - start)[0]
             change[:, HEAD] = change[:, GDP] - change[:, PEOPLE]
             central[m] = _scaled(base.iloc[:1]) + change + effect
+            central[m] = add_up(central[m])
     middle = np.mean([central[m] for m in models], axis=0)
+    if len(models) > 1:
+        middle = add_up(middle)
     total = float(economic[SECTORS].iloc[0].sum())
 
     source = plain or known
     swing = np.array([usual_swing(source, start, n) for n in NAMES])
     noise = _errors(tuple(models), known.code).sample(runs, end - start, swing, seed)
+    noise *= wider(models, first, start, end - start)
     noise[:, :, HEAD] = noise[:, :, GDP] - noise[:, :, PEOPLE]  # so that each run is consistent
     paths = np.concatenate([np.repeat(_levels(middle[:1])[None], runs, axis=0), _levels(middle[1:] + noise)], axis=1)
     low, high = np.quantile(paths, [0.1, 0.9], axis=0)
     # the start is known, and results without any past errors have no range
     unknown = ~np.isfinite(low) | (high - low <= 0)
     low[unknown], high[unknown] = np.nan, np.nan
+    examples = _levels(add_up(_scaled_levels(paths[:EXAMPLES])))
     alone = {m: _table(central[m], years, total) for m in models}
     table = alone[models[0]] if len(models) == 1 else _table(middle, years, total)
-    return Simulation(start, end, table, pd.DataFrame(low, years, NAMES), pd.DataFrame(high, years, NAMES), alone, paths[:EXAMPLES], runs, economic)
+    return Simulation(start, end, table, pd.DataFrame(low, years, NAMES), pd.DataFrame(high, years, NAMES), alone, examples, runs, economic)
 
 
 def simulate_past(country, first, start, end=None, models=DEFAULT, runs=500, overrides=None, guided=False, seed=0):
@@ -134,11 +161,17 @@ def simulate_past(country, first, start, end=None, models=DEFAULT, runs=500, ove
     return simulate_models(known, start, end, models, runs, first, outside=outside, plain=plain if overrides is not None else None, seed=seed)
 
 
-def simulate_future(country, years=10, models=DEFAULT, runs=500, overrides=None, scenario=Scenario(), seed=0):
-    """Learn from all years, then simulate the coming ones"""
+def simulate_future(country, years=10, models=DEFAULT, runs=500, overrides=None, scenario=Scenario(), seed=0, start=None):
+    """The standard forecast: learn from all years, then simulate the coming ones. start: forecast from an earlier year, knowing nothing later"""
     scenario.check()
-    plain = load_country(country)
-    known = load_country(country, overrides) if overrides is not None else plain
-    start = plain.last_data_year
-    return simulate_models(known, start, start + years, models, runs, learned.FIRST, apply(scenario, FORECAST), outside_path(scenario, known, start, years),
-                           plain if overrides is not None else None, seed)
+    known = load_country(country, overrides, until=start) if overrides is not None else load_country(country, until=start)
+    start = known.last_data_year if start is None else start
+    known.starting_point(start)
+    plain = None
+    if overrides is not None and known.code:  # the learned models see the published history, unless there is none
+        try:
+            plain = load_country(country, until=start)
+            plain.starting_point(start)
+        except DataError:
+            plain = None
+    return simulate_models(known, start, start + years, models, runs, learned.FIRST, apply(scenario, FORECAST), outside_path(scenario, known, start, years), plain, seed)

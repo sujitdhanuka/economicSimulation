@@ -1,20 +1,12 @@
-"""How wrong 1 to 10 year forecasts from this model have been. The uncertainty ranges are built from these errors."""
-import os
-from concurrent.futures import ProcessPoolExecutor
-from functools import lru_cache
-from pathlib import Path
-
+"""The results that are forecast, and the scales on which errors are measured."""
 import numpy as np
 import pandas as pd
 
-from ..data import BY_NAME, DataError, load_country
-from ..engine.growth import Settings, simulate
-from ..engine.history import actual_values
+from ..data import BY_NAME
+from ..engine.growth import Settings
 
-FILE = Path(__file__).parent / "past_errors.csv.gz"
 YEARS = 10
 FORECAST = Settings(momentum=0.5)  # forecasts start from recent growth, chosen on the training countries
-STARTS = range(1970, 2021, 5)
 HISTORY, MINIMUM_HISTORY = 15, 6  # years before the start used to measure how much a result usually swings
 
 # result -> (name in the data, scale on which errors are measured)
@@ -69,50 +61,3 @@ def usual_swing(data, start, name):
     series = data.values[source].where(data.quality[source].isin(["observed", "user"])).loc[start - HISTORY:start]
     change = pd.Series(to_scale(name, series), index=series.index).diff().dropna()
     return float(change.std()) if len(change) >= MINIMUM_HISTORY else np.nan
-
-
-def run_errors(full, known, country, start, settings=FORECAST, years=YEARS):
-    """Errors of one past forecast. known holds only the data up to the start"""
-    last = min(start + years, full.last_data_year)
-    if last <= start:
-        return []
-    result, real, rows = simulate(known, start, last, settings), actual_values(full.values), []
-    for name, (source, _) in RESULTS.items():
-        if known.quality.at[start, source] not in ("observed", "calculated"):
-            continue
-        swing = usual_swing(known, start, name)
-        for year in range(start + 1, last + 1):
-            if full.quality.at[year, source] == "observed":
-                error = float(to_scale(name, real[name][year]) - to_scale(name, result[name][year]))  # positive: reality was higher
-                rows.append((country, start, year - start, name, error, swing))
-    return rows
-
-
-def _job(country):
-    full, rows = load_country(country), []
-    for start in STARTS:
-        try:
-            full.starting_point(start)
-            rows += run_errors(full, load_country(country, until=start), country, start)
-        except DataError:
-            pass  # not enough data for this start year
-    return rows
-
-
-def as_table(rows):
-    return pd.DataFrame(rows, columns=["country", "start", "years", "result", "error", "swing"])
-
-
-def collect(countries, workers=None):
-    """Make past forecasts for many countries, in parallel"""
-    with ProcessPoolExecutor(workers or max((os.cpu_count() or 2) // 2, 1)) as pool:
-        return as_table([r for part in pool.map(_job, countries) for r in part])
-
-
-def save(table):
-    table.round(5).to_csv(FILE, index=False, compression={"method": "gzip", "mtime": 1})
-
-
-@lru_cache(maxsize=1)
-def load():
-    return pd.read_csv(FILE)

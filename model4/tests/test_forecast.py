@@ -5,7 +5,8 @@ import pytest
 
 from model4.data import DataError, load_country, sources
 from model4.engine import Settings, check_accounts, simulate
-from model4.forecast import PRESETS, Scenario, forecast, past_errors, ranges
+from model4.forecast import PRESETS, Scenario, forecast, past_errors
+from model4.models import MODELS, simulate_future
 
 
 @pytest.fixture(autouse=True)
@@ -13,11 +14,6 @@ def offline(monkeypatch):
     def fail(*args, **kwargs):
         raise AssertionError("a test tried to go online")
     monkeypatch.setattr(sources, "_download", fail)
-
-
-@pytest.fixture(scope="module")
-def errors():
-    return past_errors.load()
 
 
 @pytest.fixture(scope="module")
@@ -38,51 +34,40 @@ def test_ranges_contain_the_forecast_and_widen(india):
     assert (width.diff().dropna() >= -1e-9).all() and width.iloc[-1] > 1.5 * width.iloc[0]
 
 
-def test_saved_errors_match_the_current_model(errors):
-    full, known = load_country("Brazil"), load_country("Brazil", until=2010)
-    fresh = past_errors.as_table(past_errors.run_errors(full, known, "BRA", 2010)).set_index(["result", "years"]).error
-    saved = errors[(errors.country == "BRA") & (errors.start == 2010)].set_index(["result", "years"]).error
-    pd.testing.assert_series_equal(fresh.sort_index(), saved.sort_index(), atol=1e-4, check_names=False)  # if this fails, run --rebuild
+def test_past_forecasts_know_nothing_later():
+    past = forecast("Kenya", 2005)
+    table = load_country("Kenya").values.loc[2006:, ["gdp_real"]]
+    changed = [(year, "gdp_real", x * 3, "") for year, x in table.gdp_real.dropna().items()]
+    other = forecast("Kenya", 2005, overrides=pd.DataFrame(changed, columns=["year", "variable", "value", "note"]))
+    assert np.allclose(past.table, other.table) and np.allclose(past.high, other.high)
+    assert past.actual is not None and len(past.actual) == 11
 
 
-def test_about_80_percent_of_unseen_outcomes_are_inside(errors):
-    table = ranges.coverage(ranges.check_unseen(errors))
-    assert table["all years"].between(77, 84).all()
-    assert table[["1 year", "5 years", "10 years"]].stack().between(74, 87).all()
+def test_one_standard_forecast(india):
+    s = simulate_future("India")
+    assert india.table.equals(s.table) and india.high.equals(s.high.iloc[1:]) and list(india.models) == ["economic", "boosted"]
+    alone = forecast("India", models=["economic"])
+    assert alone.table.gdp_real.iloc[-1] == pytest.approx(alone.economic.gdp_real.iloc[-1])
 
 
-def test_ranges_hold_for_later_years(errors):
-    table = ranges.coverage(ranges.check_unseen(errors, until=2010))
-    assert 77 <= table["all years"].mean() <= 90
-
-
-def test_past_forecasts_use_only_errors_known_at_the_time(errors):
-    late = errors.start + errors.years > 2005
-    changed = errors.assign(error=errors.error.where(~late, errors.error * 50))
-    a, b = forecast("Kenya", 2005, errors=errors), forecast("Kenya", 2005, errors=changed)
-    pd.testing.assert_frame_equal(a.low, b.low)
-    assert a.actual is not None and len(a.actual) == 11
-
-
-def test_ranges_never_use_the_countrys_own_errors(errors):
-    changed = errors.assign(error=errors.error.where(errors.country != "KEN", errors.error * 50))
-    pd.testing.assert_frame_equal(forecast("Kenya", errors=errors).high, forecast("Kenya", errors=changed).high)
-
-
-def test_india_is_not_in_the_saved_errors(errors):
-    assert "IND" not in set(errors.country) and errors.country.nunique() == 112
+def test_own_newer_values_move_the_start():
+    data = load_country("India")
+    new = data.last_data_year + 1
+    own = pd.DataFrame([(new, n, data.values[n][new - 1] * x, "") for n, x in (("gdp_real", 1.06), ("population", 1.01))], columns=["year", "variable", "value", "note"])
+    f = forecast("India", overrides=own, models=list(MODELS))
+    assert f.start == new and np.isfinite(f.table.to_numpy()).all()
 
 
 @pytest.mark.parametrize("name", PRESETS)
 def test_accounts_balance_in_every_scenario(name):
     for country in ("India", "Nigeria"):
-        assert check_accounts(forecast(country, scenario=PRESETS[name][1]).table).max() < 1e-6
+        assert check_accounts(forecast(country, scenario=PRESETS[name][1]).economic).max() < 1e-6
 
 
 def test_scenarios_push_the_right_way(india):
     def end(**change):
-        return forecast("India", scenario=Scenario(**change)).table.loc[india.end]
-    normal = india.table.loc[india.end]
+        return forecast("India", scenario=Scenario(**change)).economic.loc[india.end]
+    normal = india.economic.loc[india.end]
     assert end(productivity=1).gdp_real / normal.gdp_real == pytest.approx(1.09, abs=0.03)
     more = end(investment=5)
     assert more.gdp_real > normal.gdp_real and more.fixed_investment - normal.fixed_investment == pytest.approx(5, abs=0.01)

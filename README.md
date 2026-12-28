@@ -1,0 +1,76 @@
+# Economic simulation
+
+Four models of how an economy works, from a two-line consumption loop to a simulator for 217 real countries. Each runs in your browser.
+
+![The country growth simulator, showing India](docs/screenshot.jpg)
+
+| Model | What it simulates | Start it with | Address |
+|---|---|---|---|
+| **1. Consumption and income** | What one household group earns is spent, and becomes the next period's income | `python first_model.py` | http://127.0.0.1:5001 |
+| **2. Savings and interest** | Adds a savings rate that changes over time, interest and inflation | `python 2nd_model.py` | http://127.0.0.1:5002 |
+| **3. Four sectors** | Households, firms, a bank and the government, with taxes, loans and repayments. Shows the average of 10,000 random runs | `python 3rd_model.py` | http://127.0.0.1:5003 |
+| **4. Country growth simulator** | Real countries: trains on past years, simulates the later ones, compares them with what happened, and forecasts ten years with ranges | `python -m model4.web` | http://127.0.0.1:5004 |
+
+Models 1 to 3 use invented numbers and show how the parts of an economy depend on each other. Model 4 uses published data.
+
+## Install
+
+Tested with Python 3.12.
+
+```bash
+git clone https://github.com/sujitdhanuka/economicSimulation.git
+cd economicSimulation
+python -m pip install -r model4/requirements.txt
+```
+
+Models 1 to 3 also need:
+
+```bash
+python -m pip install matplotlib plotly
+```
+
+> **Models 1 to 3 are for your own computer.** They start in debug mode and accept connections from other devices on your network. Don't run them on a public or shared network.
+
+## Model 4: country growth simulator
+
+Choose a country, the years to train on and one or more models. The simulator learns from those years, simulates the years after them without looking at what happened, and shows both side by side.
+
+- **Four models**: growth theory with balanced accounts, boosted trees, a neural network, and similar past situations. The result is the average of the ones you choose.
+- **22 results**: growth, population, jobs, spending, trade, sectors, debt, credit, inflation and more.
+- **Ranges**: up to 5,000 runs, with 80% ranges measured on past simulations of 112 countries.
+- **What if**: change the starting values, or try more investment, faster schooling, a world recession or an oil shock.
+- **Works offline**: the data of all countries is included.
+
+The same from the command line:
+
+```bash
+python -m model4.models India --train 1960 2000    # train, simulate 2000 to today, compare
+python -m model4.forecast India                    # forecast the next ten years
+```
+
+Keep its limits in mind: no model can foresee reforms, wars or pandemics, and the ranges are wide for good reason. It is a tool for learning and exploring, not financial or policy advice.
+
+More about it:
+
+- [model4/README.md](model4/README.md): how to use it, how accurate it is and its known limits
+- [model4/MODEL.md](model4/MODEL.md): equations, settings and sources
+
+## Folders
+
+| Path | Contents |
+|---|---|
+| `first_model.py`, `2nd_model.py`, `3rd_model.py` | Models 1 to 3 |
+| `templates/`, `static/` | Their pages, styles and scripts |
+| `model4/` | Model 4: data, engine, learned models, forecasts, web app and tests |
+
+## Tests
+
+```bash
+python -m pytest model4
+```
+
+They cover model 4, take a few minutes and don't need the internet.
+
+## Data sources
+
+World Bank (CC BY 4.0), Penn World Table 11.0 (CC BY 4.0, doi:10.34894/FABVLR), Barro-Lee schooling data and Our World in Data. Details are in [model4/README.md](model4/README.md#sources).

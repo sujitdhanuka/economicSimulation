@@ -39,17 +39,14 @@ def main():
     parser.add_argument("--guided", action="store_true", help="use the actual world growth and oil price")
     parser.add_argument("--export", metavar="FILE", help="save every year to a CSV")
     parser.add_argument("--check", action="store_true", help="show how often the 80%% ranges were right for these models")
-    parser.add_argument("--rebuild", action="store_true", help="measure the errors of all models again (about 6 minutes)")
+    parser.add_argument("--rebuild", action="store_true", help="measure the errors of all models again (about 11 minutes)")
     a = parser.parse_args()
     if a.rebuild:
         testing.rebuild()
         print("Saved the past errors of all models")
         return
     if a.check:
-        inside, cases = testing.coverage(a.models)
-        table = pd.DataFrame({f"{h} years": 100 * inside[h - 1] / np.maximum(cases[h - 1], 1) for h in (1, 5, 10, 20, 30, 40)}, index=list(RESULTS))
-        print("Reality inside the 80% range, in %. Each country is tested with ranges made from the others\n\n" + table.round().to_string())
-        print(f"\nAll together: {100 * inside.sum() / cases.sum():.0f}%")
+        testing.show_coverage(a.models)
         return
     if not a.country:
         parser.error("give a country")

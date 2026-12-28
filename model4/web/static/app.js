@@ -140,7 +140,7 @@ async function run() {
     }
     let moved = "";
     if (!(train <= state.info.start - SETUP.shortest)) {
-      train = Math.max(state.info.start - 25, SETUP.first);
+      train = SETUP.first;
       moved = `The models need at least ${SETUP.shortest} training years, so they were trained from ${train}.`;
       $("train").value = train;
     }
@@ -166,7 +166,7 @@ const separate = () => $("show-models").checked && state.result.models.length > 
 
 function draw() {
   $("tip").hidden = true;
-  drawTiles(); drawLegend(); drawCharts(); drawTables(); drawNotes();
+  drawTiles(); drawShort(); drawLegend(); drawCharts(); drawTables(); drawNotes();
 }
 
 function drawTiles() {
@@ -222,6 +222,18 @@ function linesOf(name) {
   if (s.normal) lines.push(["normal", s.normal]);
   lines.push(["forecast", s.forecast]);
   return lines;
+}
+
+// shown when the models could have learned from more years
+const short = el("p", { className: "muted", id: "short" }), allYears = el("button", { type: "button" }, `Train on all years since ${SETUP.first}`);
+allYears.addEventListener("click", () => { $("train").value = SETUP.first; run(); });
+$("tiles").after(short);
+
+function drawShort() {
+  const r = state.result, used = r.start - r.train, most = r.start - SETUP.first;
+  short.hidden = used >= most || r.models.join() === "economic";
+  const more = Math.round(r.summary.wider), effect = more > 0 ? `In past simulations such a short training made misses about ${more}% larger on average, so the simulation's 80% ranges are wider.` : "Longer training was usually at least as good in past simulations.";
+  short.replaceChildren(`The learning models saw ${used} of the ${most} available years. ${effect} `, allYears);
 }
 
 // the forecast gets a table of its own, below the one for the simulated years
@@ -380,7 +392,7 @@ function drawNotes() {
   if (r.summary.official_population) notes.push(`The World Bank projects a population of ${number(r.summary.official_population / 1e6, 1)} million in ${r.end}.`);
   notes.push("A single run is one possible path, with ups and downs copied from how reality departed from past simulations of other countries. Which years they fall in is random. The thick line is the models' own path and leaves such shocks out, so it is smoother than reality.");
   notes.push("In past simulations of 112 countries, reality was inside the 80% range about 80% of the time, up to 40 years ahead. Countries hit by wars or crises miss more often.");
-  if (r.models.length > 1 || r.models[0] !== "economic") notes.push("The learning models know nothing about economics, so their results don't have to add up. The two tables on accounts use the economic model.");
+  if (r.models.length > 1 || r.models[0] !== "economic") notes.push("The learning models know nothing about economics, so only spending, sectors and GDP per head are made to add up. The two tables on accounts use the economic model.");
   notes.push("The training years decide what the learning models see. The economic model always uses all earlier years for its rules.");
   notes.push(`Largest imbalance in the economic model's accounts: ${r.imbalance.toFixed(6)}% of GDP.`);
   notes.push(`Data downloaded ${info.downloaded}. Sources: World Bank, Penn World Table 11.0, Our World in Data.`);

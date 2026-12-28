@@ -22,6 +22,10 @@ def offline(monkeypatch):
     monkeypatch.setattr(sources, "_download", fail)
 
 
+def spending(t):
+    return t.household_consumption + t.fixed_investment + t.government_consumption + t.exports - t.imports
+
+
 def test_every_country_is_saved_for_offline_use():
     assert set(SAVED) == set(sources.countries().code) and len(SAVED) == 217
 
@@ -36,7 +40,9 @@ def test_unusual_countries_and_extreme_changes(code):
     worst = forecast(code, scenario=Scenario(productivity=-5, investment=-20, government=15, budget=-15, world=-10, oil=400))
     best = forecast(code, scenario=Scenario(productivity=5, investment=20, government=-15, budget=15, world=10, oil=-90, schooling=200, trade=10))
     for f in (normal, worst, best):
-        assert np.isfinite(f.table.iloc[1:].to_numpy(float)).all() and check_accounts(f.table).max() < 1e-6
+        assert np.isfinite(f.table.iloc[1:].to_numpy(float)).all() and check_accounts(f.economic).max() < 1e-6
+        total = spending(f.table)
+        assert abs(total.iloc[-1] - 100) < 0.2 * abs(total.iloc[0] - 100) + 0.1
         assert f.table.household_consumption.iloc[1:].min() > 9.99 and f.table.population.min() > 0
 
 

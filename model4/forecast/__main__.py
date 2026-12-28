@@ -6,9 +6,9 @@ from dataclasses import fields
 import pandas as pd
 
 from ..data import BY_NAME, DataError
+from ..models import DEFAULT, MODELS, testing
 from . import past_errors
 from .forecast import forecast
-from .ranges import coverage, check_unseen
 from .scenarios import LIMITS, PRESETS, Scenario
 
 MEASURED = ("observed", "user", "calculated")
@@ -40,6 +40,9 @@ def show(f, normal):
     print(f"{f.name}: forecast from {f.start} to {f.end}\n")
     middle, low, high = f.growth()
     print(f"GDP growth, average per year: {middle:.1f}%, 80% range " + (f"{low:.1f}% to {high:.1f}%" if pd.notna(low) else "not available (too few past forecasts to learn from)"))
+    if len(f.models) > 1:
+        years = f.end - f.start
+        print("By model: " + ", ".join(f"{MODELS[m][0].lower()} {100 * ((t.gdp_real[f.end] / t.gdp_real[f.start]) ** (1 / years) - 1):.1f}%" for m, t in f.models.items()))
     if f.actual is not None and f.end in f.actual.index:
         print(f"What really happened: {100 * ((f.actual.gdp_real[f.end] / f.actual.gdp_real[f.start]) ** (1 / (f.end - f.start)) - 1):.1f}%")
     half = f.start + (f.end - f.start) // 2
@@ -71,9 +74,9 @@ def show(f, normal):
 
 
 def compare_presets(a):
-    normal = forecast(a.country, a.start, a.years, a.data)
+    normal = forecast(a.country, a.start, a.years, a.data, models=a.models)
     rows = {"normal forecast": (normal, "")}
-    rows |= {name: (forecast(a.country, a.start, a.years, a.data, s), text) for name, (text, s) in PRESETS.items()}
+    rows |= {name: (forecast(a.country, a.start, a.years, a.data, s, a.models), text) for name, (text, s) in PRESETS.items()}
     print(f"{normal.name}: what-if scenarios, {normal.start} to {normal.end}\n")
     out = {}
     for name, (f, text) in rows.items():
@@ -91,12 +94,12 @@ def main():
     parser.add_argument("country", nargs="?", help="name or three-letter code")
     parser.add_argument("--years", type=int, default=past_errors.YEARS, help="1 to 10")
     parser.add_argument("--from", dest="start", type=int, metavar="YEAR", help="forecast from an earlier year, using only what was known then, and show what happened")
+    parser.add_argument("--models", nargs="+", default=list(DEFAULT), help=f"one or more of {', '.join(MODELS)}. The forecast is their average")
     parser.add_argument("--scenario", action="append", choices=PRESETS, default=[], help="a ready-made what-if. Repeat to combine several")
     parser.add_argument("--compare", action="store_true", help="show all ready-made scenarios side by side")
     parser.add_argument("--data", metavar="FILE", help="CSV with your own values: year,variable,value,note")
     parser.add_argument("--export", metavar="FILE", help="save the yearly forecast and ranges to a CSV")
     parser.add_argument("--check", action="store_true", help="show how often reality fell inside the 80%% ranges")
-    parser.add_argument("--rebuild", action="store_true", help="repeat all past forecasts behind the ranges, after changing the model (takes several minutes)")
     changes = parser.add_argument_group("your own what-if", "changes compared with the normal forecast, such as --investment 5")
     units = {"productivity": "points of growth a year", "investment": "points of GDP", "government": "consumption, points of GDP", "budget": "balance, points of GDP",
              "schooling": "%% faster", "trade": "%% a year faster", "world": "growth in the first two years, points", "oil": "price, %%"}
@@ -104,27 +107,19 @@ def main():
         changes.add_argument(f"--{f.name}", type=float, default=0.0, metavar="X", help=f"{units[f.name]}, {LIMITS[f.name][0]} to {LIMITS[f.name][1]}")
     a = parser.parse_args()
 
-    if a.rebuild:
-        from ..calibration.groups import FINAL_TEST, TRAINING
-        past_errors.save(past_errors.collect(TRAINING + FINAL_TEST))
-        print("Saved", past_errors.FILE)
     if a.check:
-        errors = past_errors.load()
-        for text, until in (("Every country tested with ranges made from the other countries", None), ("The same, using only errors known by 2010 for forecasts made in 2010 or later", 2010)):
-            print(f"\n{text}. Reality inside the 80% range, in %\n")
-            print(coverage(check_unseen(errors, until)).round(0).to_string(na_rep="-"))
-    if a.rebuild or a.check:
+        testing.show_coverage(a.models)
         return
     if not a.country:
-        parser.error("give a country, or use --check or --rebuild")
+        parser.error("give a country, or use --check")
     if a.compare:
         compare_presets(a)
         return
     scenario = Scenario(**{f.name: getattr(a, f.name) for f in fields(Scenario)})
     for name in a.scenario:
         scenario += PRESETS[name][1]
-    result = forecast(a.country, a.start, a.years, a.data, scenario)
-    show(result, forecast(a.country, a.start, a.years, a.data) if scenario != Scenario() else None)
+    result = forecast(a.country, a.start, a.years, a.data, scenario, a.models)
+    show(result, forecast(a.country, a.start, a.years, a.data, models=a.models) if scenario != Scenario() else None)
     if a.export:
         pd.concat([result.table, result.low.add_suffix("_low"), result.high.add_suffix("_high")], axis=1).to_csv(a.export)
         print("\nSaved", a.export)
