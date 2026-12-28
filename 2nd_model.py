@@ -120,4 +120,4 @@ def create_plot(N, Initial, Initial_Consumption,alpha, Interest, Initial_savings
 if __name__ == '__main__':
    # app.run(debug = True) 
     # app.run('127.0.0.1' , 5000 , debug=True)
-    app.run('0.0.0.0' , 5002 , debug=True )
+    app.run('127.0.0.1' , 5002 , debug=True )

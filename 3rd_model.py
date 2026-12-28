@@ -614,4 +614,4 @@ def create_plot(N, df):
 if __name__ == '__main__':
    # app.run(debug = True) 
     # app.run('127.0.0.1' , 5000 , debug=True)
-    app.run('0.0.0.0' , 5003 , debug=True )
+    app.run('127.0.0.1' , 5003 , debug=True )

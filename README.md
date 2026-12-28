@@ -29,7 +29,7 @@ Models 1 to 3 also need:
 python -m pip install matplotlib plotly
 ```
 
-> **Models 1 to 3 are for your own computer.** They start in debug mode and accept connections from other devices on your network. Don't run them on a public or shared network.
+All four models can only be opened on the computer they run on. Models 1 to 3 start in debug mode, so don't put them on a public server as they are.
 
 ## Model 4: country growth simulator
 

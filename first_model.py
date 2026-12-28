@@ -81,4 +81,4 @@ def create_plot(N, Initial_income, Initial_Consumption):
 if __name__ == '__main__':
    # app.run(debug = True) 
     # app.run('127.0.0.1' , 5000 , debug=True)
-    app.run('0.0.0.0' , 5001 , debug=True )
+    app.run('127.0.0.1' , 5001 , debug=True )
