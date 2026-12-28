@@ -1,0 +1,287 @@
+# Model 4: country growth simulator
+
+Simulates a country's economy from any start year since 1960, compares it with what really happened, and forecasts the next ten years with ranges.
+[MODEL.md](MODEL.md) lists the equations, settings and sources.
+
+## Install
+
+Python 3.12 is what it was tested with. From the project's main folder:
+
+```bash
+python -m pip install -r model4/requirements.txt
+```
+
+## Web app
+
+```bash
+python -m model4.web
+```
+
+Then open http://127.0.0.1:5004. It runs on your computer only and can't be reached from others. Use `--port` for another port.
+
+The models learn from the training years you choose. The years after them are simulated without looking at what happened, next to the real numbers. Then comes the forecast. You can:
+
+- choose any country and its training years (at least 10)
+- choose one or more models. The result is their average
+- choose the number of runs, from 20 to 5,000. More runs give steadier ranges, not a more accurate middle
+- show single runs, each model, or give the simulation the actual world growth and oil price
+- open any chart in a larger window with the zoom icon in its corner
+- change the starting values of the simulation or the forecast: 15 main ones, and 24 more under Advanced
+- try a ready-made or your own "what if" change
+- download all results as a CSV
+
+Changing one value also moves the numbers linked to it, so that the start stays consistent:
+
+- **Population**: a larger or smaller country that is otherwise the same
+- **GDP per head, capital, workers or skills**: productivity takes up the difference
+- **Investment, government consumption, exports or imports**: household consumption takes up the difference
+- **A sector, job or age share**: the other shares make room
+
+A value entered for only the start year is used as it is. Otherwise the model averages recent years. This also holds for `--data` files.
+
+For a country that isn't in the sources, use the commands below.
+
+## Models, training years and runs
+
+```bash
+python -m model4.models India --train 1975 2000                              # train, simulate 2000 to today, compare
+python -m model4.models India --train 1975 2000 --models boosted --runs 2000
+python -m model4.models India                                                # forecast
+python -m model4.models --check                                              # how often the 80% ranges were right
+```
+
+| Model | How it works |
+|---|---|
+| `economic` | Growth theory with balanced accounts, described below |
+| `boosted` | Machine learning: many small decision trees, each correcting the ones before |
+| `neural` | Machine learning: the average of five small neural networks |
+| `similar` | Finds the 60 past situations most like this one and follows what happened next |
+
+The last three are non-linear. They learn from all countries' training years, and look at the simulated country again every 10 years. New training years take up to half a minute the first time.
+
+**Runs.** Each run is one possible path. Its ups and downs are copied from how reality departed from past simulations of other countries, so a run has booms and slumps like a real economy.
+Which years they fall in is random: no model can know in 1975 that Covid comes in 2020. The thick line leaves such shocks out, so it stays smoother than reality.
+
+**How good they are.** Average GDP miss in the 36 test countries, compared with the economic model alone (100). Starts from 1975 to 2020. The standard choice was made on the 76 training countries only:
+
+| | after 5 years | 10 | 20 | 30 | 40 |
+|---|---|---|---|---|---|
+| Economic + boosted (standard) | 89 | 87 | 85 | 89 | 97 |
+| Boosted | 84 | 84 | 84 | 91 | 104 |
+| Neural | 92 | 88 | 96 | 104 | 117 |
+| Similar | 87 | 85 | 85 | 85 | 98 |
+| All four | 87 | 84 | 83 | 86 | 96 |
+
+- In the 76 training countries, only the averages that include the economic model beat it by a few percent. The learned models alone were worse there after 10 years.
+- No model is best everywhere. For 2000-2025, boosted trees come closest for China, the economic model for Germany and Brazil.
+- Reality was inside the 80% range 81% of the time in 112 countries, with ranges made from the other countries, and 79 to 80% for GDP up to 40 years ahead. In all 211 countries that can be simulated, small islands included, it was 74%.
+- Correcting a model by its own misses in the training years was tried too. It made later GDP worse, so it is left out.
+- Over 40 to 50 years the learned models can go too far, mostly for credit and trade. Credit in the USA from 1975 reaches 400% of GDP.
+
+After changing a model, run `python -m model4.models --rebuild` (about 6 minutes). Trained models are kept in `data/cache/trained`, which is safe to delete.
+
+## Country data
+
+Run these from the project's main folder.
+
+```bash
+python -m model4.data India 1975
+```
+
+The data of all 217 countries is saved in `data/cache` (46 MB), so everything works offline. Three have no GDP data: Gibraltar, North Korea and the British Virgin Islands.
+They can only be used with your own values. To get newer figures:
+
+```bash
+python -m model4.data India --refresh 1975             # one country
+python -m model4.data --download-all --refresh         # all of them, a few minutes
+```
+
+If a download fails, the saved copy is kept. A damaged file is downloaded again by itself.
+
+Options: `--data my_values.csv` (your own values), `--export out.csv` (save every year), `--refresh` (download again), `--variables` (list variable names).
+
+## Your own data
+
+A CSV with the columns `year,variable,value` and, if you like, `note`. Your values replace downloaded ones:
+
+```
+year,variable,value,note
+1975,unemployment,6.5,national survey
+```
+
+For a country that isn't in the sources, leave out the country name. `gdp_real` and `population` are then required. Add `gdp_per_head` (2015 US$) too: it is needed to estimate the capital stock and gives better estimates elsewhere:
+`python -m model4.data 1975 --data my_country.csv`
+
+## Quality labels
+
+| Label | Meaning |
+|---|---|
+| user | You entered it |
+| observed | Published by the source. Some of these are the source's own estimates |
+| calculated | Follows from other data, such as 100% minus the other shares |
+| interpolated | Between two years with data |
+| projected | World Bank population projection |
+| estimated | Outside the years with data, based on the nearest years |
+| assumed | No data for this country, so typical of other countries |
+| missing | No value, and no sensible way to estimate one |
+
+How each variable is estimated is set in `data/variables.py`.
+
+Some published values can't be right, such as Somalia's government debt of over 1,000,000% of GDP. They usually mix old and new currencies. Values outside the limits in `data/sources.py` (`POSSIBLE`) count as missing.
+
+## Sources
+
+- World Bank: World Development Indicators, Worldwide Governance Indicators, population projections (CC BY 4.0), and Barro-Lee schooling data
+- Penn World Table 11.0, Groningen Growth and Development Centre (CC BY 4.0), doi:10.34894/FABVLR
+- Our World in Data: crude oil price
+
+## Simulation
+
+```bash
+python -m model4.engine India 1975
+```
+
+Simulates from the start year to the latest data and compares the result with reality. Add an end year, `--data` or `--export` if you like.
+
+- **blind**: knows nothing about the country after the start year
+- **guided**: also knows the actual path of world growth and the oil price
+- **inputs**: is given the actual investment, workers and skills, so what remains is mostly the error in productivity
+- **baseline**: GDP keeps growing at its rate of the previous 15 years
+
+### Growth
+
+Each year, output = productivity x capital^a x (skills x workers)^(1-a), plus a temporary boom or slump.
+
+| Part | How it moves |
+|---|---|
+| Capital | Loses the measured depreciation and gains investment |
+| Workers | A constant share of the working-age population, simulated by single year of age |
+| Skills | Young people get more schooling than the people who retire. The pace is halfway between the country's own and the typical country's |
+| Productivity | A catch-up rule: faster when far behind the US and when skills are higher. Refitted for each start year on earlier data from all countries |
+| Fertility and life expectancy | Change as they usually did at that level and income, learned from all countries before the start year |
+| Booms and slumps | Only in the guided run: half of any unusual world growth, which then fades. Resource exporters also gain from dearer oil |
+
+### The rest of the economy
+
+| Part | How it moves |
+|---|---|
+| Investment, government consumption, budget balance | Move towards the typical country's level |
+| Exports and imports | Grow by 1% a year relative to GDP. Deficits and surpluses are slowly corrected |
+| Household consumption | What is left, so that spending adds up to GDP |
+| Sectors, jobs, credit, money | Change with income per head, as they differ across countries |
+| Government | Tightens its budget as debt rises. Interest follows the lending rate |
+| Prices | Inflation moves from its recent level towards 4%. Dearer oil and booms raise it |
+| Foreign debt and reserves | Follow from the current account, foreign investment and a target for reserves |
+
+The accounts are checked every year: spending adds up to GDP, every debt has a lender, and every change in debt matches a payment
+or a change in the exchange rate. If the published start-year figures don't add up, the difference is shown as `discrepancy` or `unrecorded` and fades out.
+
+Two blocks are off, because they did not make results better. Turn them on with `Settings(sector_gain=0.5)` (workers moving to more
+productive sectors) and `Settings(interest_affects_investment=True)`.
+
+### How accurate it is
+
+```bash
+python -m model4.calibration            # the 36 test countries, about a minute
+python -m model4.calibration India      # one country
+python -m model4.calibration --fit      # look for better settings, about 5 minutes
+```
+
+Settings were chosen on 76 countries without India, using results up to 2005 only. A new value had to reduce the error in all four
+groups (two halves of the countries, early and late start years), and was then moved only halfway. One setting changed: credit and
+money now grow 0.25% a year faster relative to GDP. An earlier, looser fit changed ten settings and did not hold up on new countries.
+
+The table shows 36 other countries, picked at random and never used for choosing settings. It gives the middle error after 18 years, for
+start years 1975, 1985, 1995 and 2005. The simple guess is that past growth continues for GDP, and that nothing changes for everything else.
+
+| Result | Unit | Runs | Error | Simple guess | Better than the guess |
+|---|---|---|---|---|---|
+| GDP growth | points per year | 115 | 1.81 | 2.48 | 65% |
+| Population | % | 117 | 5.67 | 33.6 | 92% |
+| Workers | % | 107 | 11.2 | 35.7 | 83% |
+| Skills | % | 96 | 4.52 | 16.1 | 89% |
+| Fertility | births per woman | 117 | 0.40 | 1.07 | 68% |
+| Life expectancy | years | 117 | 1.82 | 6.58 | 91% |
+| Investment | % of GDP | 76 | 3.37 | 6.96 | 78% |
+| Household consumption | % of GDP | 88 | 8.98 | 8.92 | 53% |
+| Government consumption | % of GDP | 91 | 3.36 | 3.69 | 60% |
+| Exports | % of GDP | 87 | 10.9 | 10.9 | 54% |
+| Imports | % of GDP | 87 | 10.1 | 12.0 | 60% |
+| Current account | % of GDP | 84 | 4.28 | 4.74 | 57% |
+| Budget balance | % of GDP | 25 | 1.30 | 2.69 | 72% |
+| Inflation | points | 81 | 4.50 | 7.50 | 53% |
+| Lending rate | points | 37 | 4.00 | 4.31 | 38% |
+| Private credit | % of GDP | 68 | 7.97 | 10.2 | 57% |
+| Broad money | % of GDP | 83 | 12.1 | 11.4 | 61% |
+| Agriculture | % of GDP | 94 | 3.53 | 6.63 | 67% |
+| Services | % of GDP | 86 | 6.02 | 6.20 | 56% |
+| Jobs in agriculture | % of jobs | 72 | 5.24 | 8.45 | 82% |
+
+After 48 years (19 runs), the middle error in GDP growth is 1.34 points a year, against 2.16 for the guess.
+
+## Forecasts
+
+```bash
+python -m model4.forecast India                             # ten years from the latest data
+python -m model4.forecast India --from 2010                 # as it would have been made in 2010, next to what happened
+python -m model4.forecast India --compare                   # all ready-made scenarios side by side
+python -m model4.forecast India --scenario reforms          # one scenario; repeat to combine several
+python -m model4.forecast India --investment 5 --oil 50     # your own changes (see --help)
+python -m model4.forecast --check                           # how often the 80% ranges were right
+```
+
+`--export FILE` saves every year with its range. Forecasts start from the country's own recent growth: half of the gap between that and the model's
+growth is carried over, and the push fades by 20% a year. This was chosen on the 76 training countries, where it cut the average GDP error by about 4%.
+
+### The 80% ranges
+
+The ranges come from 112 countries' past forecasts (start years 1970 to 2020, 1 to 10 years ahead), always leaving out the country being forecast. They are wider for countries whose
+numbers swing more. A forecast from a past year uses only errors known by then.
+
+These are the ranges of the economic model in `model4.forecast`. The web app uses the runs described above.
+
+| Test | Reality inside the range |
+|---|---|
+| Each country tested with ranges made from the others | 80% |
+| The same, with errors known by 2010 and forecasts made in 2010 or later | 84% |
+
+The first version used the 76 training countries only and failed: just 73% for the 36 test countries (67% for GDP), which are more turbulent. That is why all 112 are used now.
+It also means the 36 are no longer a fully separate test of the ranges, though each country is still tested without its own errors.
+
+- The 80% is an average. For GDP it was 71% in the 36 more turbulent countries and 83% in the other 76.
+- Each range is for one result at a time. All of them being right at once is less likely than 80%.
+- Government debt has few measured cases, so its range is very wide and rough.
+- After changing the model, run `python -m model4.forecast --rebuild` (about 4 minutes). A test fails if you forget.
+
+### Scenarios
+
+Scenarios show what the model does when one thing changes. They are not predictions, and the ranges don't cover doubts about the size of the effect.
+
+- Productivity, investment and schooling change growth. World growth causes a slump that fades.
+- Dearer oil raises output only for countries with large resource income. Elsewhere it only raises prices for a while.
+- Trade, government spending and budgets change who spends and who owes, but not growth. In reality they may well affect it.
+
+### Known limits
+
+- Neither the full economy nor calibration made GDP growth more accurate than the Phase 2 engine. They add the rest of the picture.
+- Before 1965 there are no earlier years to learn from, so fertility and life expectancy stay the same in those simulations.
+- A few start years have a published capital stock far too small for the economy, such as Azerbaijan in 1990. Growth is then much too fast at first. The program warns about it.
+- Government debt can fall below zero for countries with lasting surpluses, such as Norway. That means the government has savings.
+- Productivity is hard to predict. Reforms, wars and crises are not in the model.
+- Investment booms like India's are only partly captured.
+- Household consumption absorbs the errors of everything else, so it is no more accurate than assuming no change.
+- Population is too high for some countries, such as India, and too low for others. Migration waves are not predicted.
+- For India, continuing past growth predicts GDP better than the model does over 18 years.
+- Budget balance, lending rate and most 48-year results rest on few measured cases.
+- Some rules are assumptions, not estimates: long-run inflation of 4%, banks holding half of domestic government debt, the reaction of budgets and interest rates to debt.
+- Typical levels, and links with income, come from 2000-2010. The blind run sees that much of the future.
+- The government data cover central government only. Private assets abroad and foreign-owned firms are counted from the start year.
+- The data are today's revised figures, not what was published at the time. Real forecasts also start from more estimated values than the past ones did, so their ranges are somewhat too narrow.
+
+## Tests
+
+```bash
+python -m pytest model4
+```
+
+The slowest of them train models. They take a few minutes and don't need the internet.

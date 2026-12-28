@@ -1,0 +1,6 @@
+{
+  "version": "0.0.1",
+  "configurations": [
+    { "name": "model4", "runtimeExecutable": "python3", "runtimeArgs": ["-m", "model4.web"], "port": 5004 }
+  ]
+}

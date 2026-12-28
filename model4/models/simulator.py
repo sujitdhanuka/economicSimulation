@@ -1,0 +1,144 @@
+"""Simulates a country with one or more models, many times, after learning from the training years."""
+from dataclasses import dataclass, field
+from functools import lru_cache
+
+import numpy as np
+import pandas as pd
+
+from ..data import DataError, load_country
+from ..engine.growth import simulate
+from ..forecast.past_errors import FORECAST, from_scale, to_scale, usual_swing
+from ..forecast.scenarios import Scenario, apply, outside_path
+from . import learned
+from .panel import NAMES, history
+from .runs import PastErrors
+
+MODELS = {
+    "economic": ("Economic model", "Growth theory: capital, workers, skills and productivity, with balanced accounts"),
+    "boosted": ("Boosted trees", "Machine learning: many small decision trees, each correcting the ones before"),
+    "neural": ("Neural network", "Machine learning: the average of five small networks"),
+    "similar": ("Similar countries", "Finds the 60 past situations most like this one and follows what happened next"),
+}
+DEFAULT = ("economic", "boosted")
+SHORTEST_TRAINING = 10
+RUNS = (20, 5000)
+EXAMPLES = 5
+GDP, HEAD, PEOPLE = learned.GDP, learned.HEAD, learned.PEOPLE
+SECTORS = ["agriculture", "industry", "services"]
+
+
+@dataclass
+class Simulation:
+    start: int
+    end: int
+    table: pd.DataFrame  # the average of the chosen models: year x result
+    low: pd.DataFrame  # 80% of the runs are between low and high
+    high: pd.DataFrame
+    models: dict  # model -> its own table
+    runs: np.ndarray  # the first few runs: run x year x result
+    count: int
+    economic: pd.DataFrame = field(repr=False, default=None)  # the complete economic model, with its accounts
+
+    def growth(self, table=None):
+        """Average GDP growth, % per year"""
+        last = (self.table if table is None else table).gdp_real[self.end]
+        return 100 * ((last / self.table.gdp_real[self.start]) ** (1 / (self.end - self.start)) - 1)
+
+
+def check_models(models):
+    models = list(dict.fromkeys(models))
+    if not models:
+        raise DataError("Choose at least one model")
+    for m in models:
+        if m not in MODELS:
+            raise DataError(f"Unknown model '{m}'. Choose from {', '.join(MODELS)}")
+    return [m for m in MODELS if m in models]
+
+
+def check_training(first, last):
+    if first < learned.FIRST:
+        raise DataError(f"The training years can start in {learned.FIRST} at the earliest")
+    if last - first < SHORTEST_TRAINING:
+        raise DataError(f"Train on at least {SHORTEST_TRAINING} years, so that the models can see how things develop")
+
+
+@lru_cache(maxsize=64)
+def _errors(models, code):
+    return PastErrors(models, (code,))
+
+
+def _scaled(table):
+    return np.column_stack([to_scale(n, table[n].to_numpy(float)) for n in NAMES])
+
+
+def _levels(scaled):
+    return np.stack([from_scale(n, scaled[..., j]) for j, n in enumerate(NAMES)], axis=-1)
+
+
+def _table(scaled, years, total):
+    """Back to normal units. The sectors keep adding up to the same total"""
+    table = pd.DataFrame(_levels(scaled), index=years, columns=NAMES)
+    return table.assign(**{n: table[n] * total / table[SECTORS].sum(axis=1) for n in SECTORS})
+
+
+def simulate_models(known, start, end, models=DEFAULT, runs=500, first=learned.FIRST, settings=FORECAST, outside=None, plain=None, seed=0):
+    """Simulate from start to end.
+
+    known: a CountryData with nothing later than the start. first: the first training year of the learned models.
+    settings, outside: changes for the economic model. plain: the CountryData without values changed by the user, if any.
+    The learned models don't know about changed values, scenarios or the world economy. They get the effect that the economic model finds.
+    """
+    models = check_models(models)
+    check_training(first, start)
+    if not RUNS[0] <= runs <= RUNS[1]:
+        raise DataError(f"The number of runs must be from {RUNS[0]} to {RUNS[1]}")
+    economic = simulate(known, start, end, settings, outside=outside)
+    years, central = economic.index, {"economic": _scaled(economic)}
+    others = [m for m in models if m != "economic"]
+    if others:
+        base = economic
+        if plain is not None or outside is not None or settings != FORECAST:
+            base = simulate(plain or known, start, end, FORECAST)
+        effect = central["economic"] - _scaled(base)
+        past = history(plain or known, first, start)[None]
+        for m in others:
+            change = learned.path(learned.train(m, first, start), past, end - start)[0]
+            change[:, HEAD] = change[:, GDP] - change[:, PEOPLE]
+            central[m] = _scaled(base.iloc[:1]) + change + effect
+    middle = np.mean([central[m] for m in models], axis=0)
+    total = float(economic[SECTORS].iloc[0].sum())
+
+    source = plain or known
+    swing = np.array([usual_swing(source, start, n) for n in NAMES])
+    noise = _errors(tuple(models), known.code).sample(runs, end - start, swing, seed)
+    noise[:, :, HEAD] = noise[:, :, GDP] - noise[:, :, PEOPLE]  # so that each run is consistent
+    paths = np.concatenate([np.repeat(_levels(middle[:1])[None], runs, axis=0), _levels(middle[1:] + noise)], axis=1)
+    low, high = np.quantile(paths, [0.1, 0.9], axis=0)
+    # the start is known, and results without any past errors have no range
+    unknown = ~np.isfinite(low) | (high - low <= 0)
+    low[unknown], high[unknown] = np.nan, np.nan
+    alone = {m: _table(central[m], years, total) for m in models}
+    table = alone[models[0]] if len(models) == 1 else _table(middle, years, total)
+    return Simulation(start, end, table, pd.DataFrame(low, years, NAMES), pd.DataFrame(high, years, NAMES), alone, paths[:EXAMPLES], runs, economic)
+
+
+def simulate_past(country, first, start, end=None, models=DEFAULT, runs=500, overrides=None, guided=False, seed=0):
+    """Learn from the years first to start, then simulate the years after it. guided: use the actual world growth and oil price"""
+    full = load_country(country)
+    end = end or full.last_data_year
+    if not start < end <= full.last_data_year:
+        raise DataError(f"The training years must end before {end}, and {full.name} has data up to {full.last_data_year}")
+    plain = load_country(country, until=start)
+    known = load_country(country, overrides, until=start) if overrides is not None else plain
+    outside = full.values[["world_growth", "oil_price"]] if guided else None
+    return simulate_models(known, start, end, models, runs, first, outside=outside, plain=plain if overrides is not None else None, seed=seed)
+
+
+def simulate_future(country, years=10, models=DEFAULT, runs=500, overrides=None, scenario=Scenario(), seed=0):
+    """Learn from all years, then simulate the coming ones"""
+    scenario.check()
+    plain = load_country(country)
+    known = load_country(country, overrides) if overrides is not None else plain
+    start = plain.last_data_year
+    return simulate_models(known, start, start + years, models, runs, learned.FIRST, apply(scenario, FORECAST), outside_path(scenario, known, start, years),
+                           plain if overrides is not None else None, seed)

@@ -1,0 +1,50 @@
+
+<form method="POST" action="/model">
+    <br>
+
+    <strong>Initial Details <br></strong>
+    Time Periods <input type="text" name="timeperiods" value=100>(in months)<br>
+    Initial Income (household) <input type="text" name = "InitialIncome" value=100><br>
+    Initial Income (Firm) <input type="text" name = "InitialIncome_firm" value=100><br>
+    Initial Income (Bank) <input type="text" name = "InitialIncome_bank" value=100><br>
+    Initial Income (Govt) <input type="text" name = "InitialIncome_Govt" value=100><br>
+    Inflation Rate <input type="text" name = "Inflation" value=5>% YoY <br>
+    Loan Interest Rate <input type= "text" name= "LoanInterestRate" value=12>% per Year<br>
+    Savings Interest Rate <input type= "text" name= "SavingsInterestRate" value=8>% per Year<br>
+    <br>
+
+    <strong>Government Details</strong><br>
+    Initial Infrastructure <input type = "text" name = "Initial_Infra" value = 3000><br>
+    Firm Tax Rate <input type = "text" name = "Firm_TR" value = 30>% <br>
+    Individual Tax Rate <input type = "text" name = "Household_TR" value = 30>%<br>
+    %age of Infrastructure Exp. <input type = "text" name = "Infra" value = 30>%<br>
+    %age of Rental/Income from Infrastructre <input type = "text" name = "Infra_income" value = 30>%<br>
+    <br>
+
+    <strong>
+    Bank Details<br></strong>
+    Initial Loan <input type = "text" name = "Initial_loan" value = 1000><br>
+    Loan Term <input type="text" name="LoanTerm" value=60> months (0 = never repaid)<br>
+    %age of loan for Household <input type="text" name= "Bank_household_loan" value=10>% <br>
+    %age of loan from Firm <input type="text" name= "Bank_firm_loan" value=10>% <br>
+    %age of loan to Government <input type="text" name= "Bank_Govt_loan" value=10>% <br>
+    <br>
+
+    <strong>
+    Firm Details: <br></strong> 
+    Assumption 100% of savings is deposited to bank and bank issues loan to firms (10X of  deposits)  <br>
+    Initial Savings <input type="text" name = "FirmSavings" value=0> <br>
+    profit %age (on capital invested): 0% -  <input type = "text" name = "firm_profit" value = 30>% per Year<br>
+    Minimum Savings Rate <input type="text" name= "Firm-alpha-min" value=10>% <br>
+    Maximum Savings Rate <input type="text" name= "Firm-alpha-max" value=10>% <br>
+    <br>
+
+    <strong>
+            Household Details: <br></strong>
+            Initial Savings <input type="text" name = "Savings" value=0> <br>
+            Minimum Savings Rate <input type="text" name= "alpha-min" value=10>% <br>
+            Maximum Savings Rate <input type="text" name= "alpha-max" value=10>% <br>
+            
+    <input type="submit"></button>
+</form>
+

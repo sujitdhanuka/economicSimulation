@@ -1,0 +1,84 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Country growth simulator</title>
+<link rel="icon" href="data:,">
+<link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}">
+</head>
+<body>
+<header>
+  <h1>Country growth simulator</h1>
+  <form id="controls">
+    <label>Country <select id="country"></select></label>
+    <label title="All models learn from what happened in these years">Train on <input id="train" type="number" step="1" min="{{ setup.first }}" value="1975"></label>
+    <label title="The simulation starts here and is told nothing later">to <input id="start" type="number" step="1" value="2000"></label>
+    <label>Forecast years <input id="years" type="number" min="1" max="{{ setup.years }}" step="1" value="{{ setup.years }}"></label>
+    <label title="More runs give steadier ranges">Runs <input id="count" type="number" min="{{ setup.runs[0] }}" max="{{ setup.runs[1] }}" step="1" value="500"></label>
+    <button id="run" type="submit">Run</button>
+    <span id="status" role="status"></span>
+  </form>
+</header>
+<p id="error" role="alert" hidden></p>
+
+<div class="layout">
+  <aside>
+    <section class="card">
+      <h2>Models</h2>
+      <p class="muted">Pick one or more. The result is their average.</p>
+      <div id="models"></div>
+    </section>
+    <section class="card">
+      <h2>Starting values</h2>
+      <div class="tabs" role="group" aria-label="Which starting values to change">
+        <button type="button" id="tab-past" aria-pressed="true"></button>
+        <button type="button" id="tab-latest" aria-pressed="false"></button>
+      </div>
+      <p id="tab-help" class="muted"></p>
+      <div id="inputs"></div>
+      <button type="button" id="reset" class="plain">Back to the actual values</button>
+    </section>
+    <section class="card">
+      <h2>What if…</h2>
+      <p class="muted">Changes to the forecast. 0 means no change.</p>
+      <label class="stack">Ready-made <select id="preset"><option value="">None</option></select></label>
+      <p id="preset-text" class="muted"></p>
+      <div id="changes"></div>
+      <p class="muted">In this model, trade, government spending and budgets change who spends and who owes, but not growth. Dearer oil only raises output in countries with large resource income.</p>
+    </section>
+  </aside>
+
+  <main id="results">
+    <div id="tiles" class="tiles"></div>
+    <div class="legend-row">
+      <div id="legend" class="legend"></div>
+      <span id="views" role="group" aria-label="What the charts show">
+        <label class="check"><input type="checkbox" id="show-runs" checked> Single runs</label>
+        <label class="check"><input type="checkbox" id="show-models"> Each model</label>
+        <label class="check"><input type="checkbox" id="guided"> Use actual world growth and oil prices</label>
+      </span>
+      <button type="button" id="download" class="plain">Download CSV</button>
+    </div>
+    <div id="charts"></div>
+    <section class="card">
+      <h2>How close each model came</h2>
+      <p class="muted" id="compared-text"></p>
+      <div class="scroll"><table id="compared"></table></div>
+    </section>
+    <section class="card">
+      <h2>All results as a table</h2>
+      <div class="scroll"><table id="table"></table></div>
+    </section>
+    <div class="pair">
+      <section class="card"><h2>Where growth came from</h2><p class="muted" id="sources-text"></p><div class="scroll"><table id="sources"></table></div></section>
+      <section class="card"><h2>Who owns and owes what</h2><p class="muted" id="sheet-text"></p><div class="scroll"><table id="sheet"></table></div></section>
+    </div>
+    <section class="card" id="notes-card"><h2>Good to know</h2><ul id="notes"></ul></section>
+  </main>
+</div>
+<div id="tip" hidden></div>
+<script type="application/json" id="setup">{{ setup | tojson }}</script>
+<script src="{{ url_for('static', filename='app.js') }}"></script>
+</body>
+</html>

@@ -1,0 +1,423 @@
+"use strict";
+const $ = id => document.getElementById(id);
+const SETUP = JSON.parse($("setup").textContent);
+const GROUPS = [
+  ["Growth and people", ["gdp_real", "gdp_per_head", "population", "workers", "fertility", "life_expectancy"]],
+  ["Spending, % of GDP", ["household_consumption", "fixed_investment", "government_consumption"]],
+  ["Trade, % of GDP", ["exports", "imports", "current_account"]],
+  ["Sectors", ["agriculture", "industry", "services", "agriculture_jobs"]],
+  ["Government, banks and prices", ["government_balance", "government_debt", "private_credit", "broad_money", "inflation", "lending_rate"]],
+];
+const LINES = { actual: ["What really happened", "--actual"], sim: ["Simulated, average", "--simulated"], forecast: ["Forecast, average", "--forecast"], normal: ["Forecast without the change", "--ink-2"] };
+for (const m of SETUP.models) LINES[m.name] = [m.label, `--${m.name}`];
+const DASHES = { economic: "7 3", boosted: "2 3", neural: "9 3 2 3", similar: "4 3", normal: "6 4" };
+const SHOWN_RUNS = 3;
+const GUESS = ["estimated", "assumed"];
+
+const state = { info: null, result: null, tab: "past", edits: { past: {}, latest: {} }, job: 0 };
+
+// ---------- helpers
+function el(tag, props = {}, ...children) {
+  const node = document.createElement(tag);
+  for (const [k, v] of Object.entries(props)) k in node ? node[k] = v : node.setAttribute(k, v);
+  node.append(...children.filter(c => c !== null && c !== undefined));
+  return node;
+}
+function svg(tag, attrs, text) {
+  const node = document.createElementNS("http://www.w3.org/2000/svg", tag);
+  for (const [k, v] of Object.entries(attrs)) node.setAttribute(k, v);
+  if (text !== undefined) node.textContent = text;
+  return node;
+}
+function number(x, digits) {
+  if (x === null || x === undefined) return "–";
+  const size = Math.abs(x);
+  const d = digits ?? (size >= 1000 ? 0 : size >= 10 ? 1 : 2);
+  return (Math.abs(x) < 0.5 * 10 ** -d ? 0 : x).toLocaleString("en-US", { minimumFractionDigits: digits === undefined ? 0 : d, maximumFractionDigits: d });
+}
+const compact = x => Math.abs(x) >= 10000 ? x.toLocaleString("en-US", { notation: "compact", maximumFractionDigits: 1 }) : number(x);
+const percent = x => x === null ? "–" : `${number(x, 1)}%`;
+const signed = x => `${x > 0 ? "+" : ""}${number(x, 1)}%`;
+const title = n => n === "gdp_real" ? { label: "Real GDP", unit: `${state.result.start} = 100` } : SETUP.results[n];
+const tidy = x => x === null ? "" : String(Number(x.toPrecision(5)));
+
+function showError(text) { $("error").textContent = text || ""; $("error").hidden = !text; }
+
+async function call(url, body) {
+  let reply;
+  try {
+    reply = await fetch(url, body ? { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) } : undefined);
+  } catch {
+    throw new Error("The simulator isn't answering. Is it still running in the terminal?");
+  }
+  const data = await reply.json().catch(() => ({ error: "The simulator sent an answer that can't be read" }));
+  if (!reply.ok) throw new Error(data.error || "Something went wrong");
+  return data;
+}
+
+// ---------- starting values
+function field(item, edits, info) {
+  const changed = item.name in edits;
+  const guess = GUESS.includes(item.quality) ? ` · ${item.quality}` : "";
+  const label = el("label", { htmlFor: `v-${item.name}`, title: `${item.quality}${item.note ? ": " + item.note : ""}` }, item.label, el("small", {}, item.unit + guess));
+  if (info) return el("div", { className: "field" }, label, el("output", { id: `v-${item.name}` }, item.value === null ? "no data" : compact(item.value)));
+  const input = el("input", { type: "number", step: "any", id: `v-${item.name}`, value: changed ? edits[item.name] : tidy(item.value), placeholder: "no data" });
+  const row = el("div", { className: "field" + (changed ? " changed" : "") }, label, input);
+  input.addEventListener("input", () => {
+    const typed = input.value.trim();
+    if (typed === "" || typed === tidy(item.value)) delete edits[item.name]; else edits[item.name] = Number(typed);
+    row.classList.toggle("changed", item.name in edits);
+    stale();
+  });
+  input.addEventListener("change", () => { if (input.value.trim() === "") input.value = tidy(item.value); });
+  return row;
+}
+
+function drawInputs() {
+  const { info, tab } = state;
+  if (!info) return;
+  const items = info[tab], edits = state.edits[tab], open = [...$("inputs").querySelectorAll("details")].map(d => d.open);
+  $("tab-past").textContent = `${info.start}, simulation`;
+  $("tab-latest").textContent = `${info.last}, forecast`;
+  for (const t of ["past", "latest"]) $(`tab-${t}`).setAttribute("aria-pressed", String(t === tab));
+  $("tab-help").textContent = tab === "past" ? `The simulation starts from these ${info.start} values and is told nothing later. Changes only affect the economic model directly; the other models get the same effect.` : `The forecast starts from these ${info.last} values.`;
+  const block = (group, summary, readOnly) => {
+    const box = el("details", {}, el("summary", {}, summary));
+    let last = "";
+    for (const item of items.filter(i => i.group === group)) {
+      if (item.block !== last) box.append(el("h4", {}, last = item.block));
+      box.append(field(item, edits, readOnly));
+    }
+    return box;
+  };
+  $("inputs").replaceChildren(...items.filter(i => i.group === "main").map(i => field(i, edits, false)),
+    block("advanced", "Advanced", false), block("info", "Other data, not used by the simulation", true));
+  $("inputs").querySelectorAll("details").forEach((d, i) => { d.open = open[i] || false; });
+}
+
+function stale() { state.stale = true; $("status").textContent = "Values changed. Press Run to update."; }
+
+// ---------- what if
+function setUpChanges() {
+  for (const c of SETUP.changes) {
+    const input = el("input", { type: "number", step: "any", id: `c-${c.name}`, value: 0, min: c.low, max: c.high });
+    input.addEventListener("input", () => { $("preset").value = ""; $("preset-text").textContent = ""; markChanges(); stale(); });
+    $("changes").append(el("div", { className: "field" }, el("label", { htmlFor: `c-${c.name}` }, c.label, el("small", {}, `${c.unit}, ${c.low} to ${c.high}`)), input));
+  }
+  for (const name of Object.keys(SETUP.presets)) $("preset").append(el("option", { value: name }, name.replace("-", " ").replace(/^./, x => x.toUpperCase())));
+  $("preset").addEventListener("change", () => {
+    const preset = SETUP.presets[$("preset").value];
+    for (const c of SETUP.changes) $(`c-${c.name}`).value = preset ? preset.values[c.name] : 0;
+    $("preset-text").textContent = preset ? preset.text : "";
+    markChanges();
+    run();
+  });
+}
+function markChanges() { for (const c of SETUP.changes) $(`c-${c.name}`).parentElement.classList.toggle("changed", Number($(`c-${c.name}`).value) !== 0); }
+function scenario() { return Object.fromEntries(SETUP.changes.map(c => [c.name, Number($(`c-${c.name}`).value)]).filter(([, x]) => x !== 0)); }
+
+// ---------- running
+async function run() {
+  const job = ++state.job, code = $("country").value, wanted = Number($("start").value);
+  let train = Number($("train").value);
+  state.stale = false;
+  showError("");
+  $("run").disabled = true;
+  $("results").classList.add("busy");
+  $("status").textContent = "Simulating…";
+  const slow = setTimeout(() => { if (job === state.job) $("status").textContent = "Still working. New training years take up to half a minute the first time…"; }, 6000);
+  try {
+    if (!Number.isInteger(wanted)) throw new Error("The training years must be whole numbers");
+    if (!chosen().length) throw new Error("Choose at least one model");
+    if (!state.info || state.info.code !== code || state.info.start !== wanted) {
+      const info = await call(`/api/inputs?country=${encodeURIComponent(code)}&start=${wanted}`);
+      if (job !== state.job) return;
+      if (!state.info || state.info.code !== info.code) state.edits = { past: {}, latest: {} };
+      else if (state.info.start !== info.start) state.edits.past = {};
+      state.info = info;
+      $("start").value = info.start; $("start").min = info.first; $("start").max = info.last - 1;
+      drawInputs();
+    }
+    let moved = "";
+    if (!(train <= state.info.start - SETUP.shortest)) {
+      train = Math.max(state.info.start - 25, SETUP.first);
+      moved = `The models need at least ${SETUP.shortest} training years, so they were trained from ${train}.`;
+      $("train").value = train;
+    }
+    const result = await call("/api/run", { country: code, train, start: state.info.start, years: Number($("years").value), runs: Number($("count").value), models: chosen(), guided: $("guided").checked, past_edits: state.edits.past, latest_edits: state.edits.latest, scenario: scenario() });
+    if (job !== state.job) return;
+    state.result = result;
+    draw();
+    $("status").textContent = state.info.start !== wanted ? `${result.name} can be simulated from ${state.info.first} to ${state.info.last - 1}, so ${state.info.start} was used.` : moved;
+    if (state.stale) stale();  // something was changed during the run
+  } catch (error) {
+    if (job !== state.job) return;
+    showError(error.message);
+    $("status").textContent = state.result ? "The results below are from the previous run." : "";
+  } finally {
+    clearTimeout(slow);
+    if (job === state.job) { $("run").disabled = false; $("results").classList.remove("busy"); }
+  }
+}
+
+// ---------- results
+const chosen = () => SETUP.models.filter(m => $(`m-${m.name}`).checked).map(m => m.name);
+const separate = () => $("show-models").checked && state.result.models.length > 1;
+
+function draw() {
+  $("tip").hidden = true;
+  drawTiles(); drawLegend(); drawCharts(); drawTables(); drawNotes();
+}
+
+function drawTiles() {
+  const r = state.result, s = r.summary, average = r.models.length > 1 ? "average of the models" : LINES[r.models[0]][0].toLowerCase();
+  const tile = (label, value, note) => el("div", { className: "tile" }, el("span", {}, label), el("b", {}, value), el("span", {}, note));
+  const tiles = [
+    tile(`Actual growth, ${r.start}–${r.last}`, percent(s.actual), "GDP, average per year"),
+    tile(`Simulated growth, ${r.start}–${r.last}`, percent(s.sim), s.sim_low === null ? average : `80% range: ${percent(s.sim_low)} to ${percent(s.sim_high)}`),
+    tile(`Forecast growth, ${r.last}–${r.end}`, percent(s.forecast), s.low === null ? "No range available" : `80% range: ${percent(s.low)} to ${percent(s.high)}`),
+  ];
+  tiles.push(tile("Actual values inside the 80% range", s.inside === null ? "–" : `${Math.round(s.inside)}%`, `All results and years, ${r.start + 1}–${r.last}`));
+  if (r.changed) tiles.push(tile(`Effect of the change on GDP in ${r.end}`, signed(s.gdp_change), `Growth without it: ${percent(s.normal)}`));
+  tiles[2].querySelector("span").title = average;
+  $("tiles").replaceChildren(...tiles);
+}
+
+function key(name, band) {
+  const color = `var(${LINES[name][1]})`;
+  return el("i", { className: "key" + (band ? " band" : name === "normal" ? " dash" : ""), style: band ? `background:${color}` : `border-color:${color}` });
+}
+
+function dashed(name) {
+  const box = svg("svg", { width: 22, height: 8, "aria-hidden": "true" });
+  box.append(svg("line", { x1: 0, x2: 22, y1: 4, y2: 4, stroke: `var(${LINES[name][1]})`, "stroke-width": 2, "stroke-dasharray": DASHES[name] }));
+  return box;
+}
+
+function drawLegend() {
+  const r = state.result;
+  const items = [["actual", LINES.actual[0]], ["sim", `Simulated from ${r.start}`], ["forecast", `Forecast from ${r.last}`]], extra = [];
+  if (separate()) extra.push(...r.models.map(m => el("span", {}, dashed(m), LINES[m][0])));
+  else {
+    extra.push(el("span", {}, key("sim", true), key("forecast", true), "80% of runs"));
+    if ($("show-runs").checked) extra.push(el("span", {}, el("i", { className: "key thin", style: "border-color:var(--simulated)" }), "Single runs"));
+  }
+  extra.push(el("span", {}, el("i", { className: "key area" }), "Training years"));
+  $("legend").replaceChildren(...items.map(([n, text]) => el("span", {}, key(n), text)), ...extra,
+    r.changed ? el("span", {}, key("normal"), LINES.normal[0]) : null || "");
+}
+
+function ticks(low, high, count) {
+  const raw = (high - low) / count || 1, power = 10 ** Math.floor(Math.log10(raw));
+  const step = [1, 2, 2.5, 5, 10].map(m => m * power).find(m => m >= raw * 0.999);
+  const out = [];
+  for (let i = Math.floor(low / step + 1e-9); i * step <= high + step * 0.999; i++) out.push(Number((i * step).toPrecision(12)));
+  return out;
+}
+
+function linesOf(name) {
+  const s = state.result.series[name], lines = [];
+  if (separate()) for (const m of state.result.models) lines.push([m, s[`sim_${m}`]], [m, s[`forecast_${m}`]]);
+  lines.push(["actual", s.actual], ["sim", s.sim]);
+  if (s.normal) lines.push(["normal", s.normal]);
+  lines.push(["forecast", s.forecast]);
+  return lines;
+}
+
+// the forecast gets a table of its own, below the one for the simulated years
+$("table").parentElement.before(el("p", { className: "muted", id: "table-text" }));
+$("table").parentElement.after(el("p", { className: "muted", id: "table-next-text" }), el("div", { className: "scroll" }, el("table", { id: "table-next" })));
+
+// ---------- larger view of one chart
+const large = el("dialog", { id: "large", "aria-labelledby": "large-title" });
+document.body.append(large);
+large.addEventListener("click", e => { if (e.target === large) large.close(); });  // a click outside the window
+large.addEventListener("close", () => { $("tip").hidden = true; document.body.append($("tip")); large.replaceChildren(); });
+
+function zoomIcon() {
+  const icon = svg("svg", { viewBox: "0 0 20 20", width: 18, height: 18, fill: "none", stroke: "currentColor", "stroke-width": 1.7, "stroke-linecap": "round", "aria-hidden": "true" });
+  icon.append(svg("circle", { cx: 8.5, cy: 8.5, r: 5.5 }), svg("path", { d: "M12.7 12.7 17 17M8.5 6v5M6 8.5h5" }));
+  return icon;
+}
+
+function openLarge(name) {
+  const t = title(name), box = svg("svg", { role: "img", tabindex: 0, "aria-label": `${t.label}, ${t.unit}. Use the arrow keys to read values.` });
+  box.dataset.name = name;
+  const close = el("button", { type: "button", className: "plain" }, "Close");
+  close.addEventListener("click", () => large.close());
+  const legend = $("legend").cloneNode(true);
+  legend.removeAttribute("id");
+  large.replaceChildren(el("div", { className: "large-head" }, el("div", {}, el("h2", { id: "large-title" }, `${t.label}, ${state.result.name}`), el("small", {}, t.unit)), close), legend, box);
+  if (!large.open) large.showModal();
+  large.append($("tip"));  // only what is inside the window can be drawn above it
+  chart(box);
+}
+
+function drawCharts() {
+  $("charts").replaceChildren(...GROUPS.map(([heading, names]) => el("section", {}, el("h3", {}, heading), el("div", { className: "grid" }, ...names.map(n => {
+    const t = title(n), box = svg("svg", { role: "img", tabindex: 0, "aria-label": `${t.label}, ${t.unit}. Use the arrow keys to read values; the table below lists the main ones.` });
+    box.dataset.name = n;
+    const zoom = el("button", { type: "button", className: "zoom", title: "Larger view", "aria-label": `Larger view of ${t.label}` }, zoomIcon());
+    zoom.addEventListener("click", () => openLarge(n));
+    return el("div", { className: "chart" }, zoom, el("h4", {}, t.label), el("small", {}, t.unit), box);
+  })))));
+  $("charts").querySelectorAll("svg[data-name]").forEach(chart);
+  if (large.open) openLarge(large.querySelector("svg[data-name]").dataset.name);
+}
+
+function chart(box) {
+  const r = state.result, name = box.dataset.name, s = r.series[name], years = r.years, lines = linesOf(name), at0 = r.start - r.train;
+  const bands = separate() ? [] : [["sim", s.sim_low, s.sim_high, at0], ["forecast", s.low, s.high, r.last - r.train]];
+  const runs = separate() || !$("show-runs").checked ? [] : Array.from({ length: SHOWN_RUNS }, (_, i) => [["sim", s[`run${i + 1}`]], ["forecast", s[`next${i + 1}`]]]).flat();
+  const W = Math.max(box.clientWidth, 200), H = box.clientHeight || 180, left = 46, right = 10, top = 14, bottom = 22;
+  box.setAttribute("viewBox", `0 0 ${W} ${H}`);
+  const main = [...lines.flatMap(([, v]) => v), ...runs.flatMap(([, v]) => v)].filter(v => v !== null);
+  const edges = bands.flatMap(b => [...b[1], ...b[2]]).filter(v => v !== null), room = 1.5 * (Math.max(...main) - Math.min(...main));
+  // a very wide range may be cut off, so that the lines stay readable
+  const values = [...main, ...edges.map(v => Math.min(Math.max(v, Math.min(...main) - room), Math.max(...main) + room))];
+  let low = Math.min(...values), high = Math.max(...values);
+  if (low > 0 && low < 0.4 * high) low = 0;
+  if (high - low < 1e-9) { low -= 1; high += 1; }
+  const marks = ticks(low, high, H > 300 ? 8 : 4);
+  low = marks[0]; high = marks[marks.length - 1];
+  const x = i => left + i / (years.length - 1) * (W - left - right), y = v => H - bottom - (Math.min(Math.max(v, low), high) - low) / (high - low) * (H - top - bottom);
+  const parts = [svg("rect", { x: x(0), y: top, width: x(at0) - x(0), height: H - bottom - top, fill: "var(--grid)", opacity: 0.45 })];
+  parts.push(...marks.map(m => svg("line", { x1: left, x2: W - right, y1: y(m), y2: y(m), stroke: m === 0 ? "var(--axis)" : "var(--grid)" })));
+  parts.push(...marks.map(m => svg("text", { x: left - 6, y: y(m) + 4, "text-anchor": "end" }, compact(m))));
+  const span = years.length - 1, step = [1, 2, 5, 10, 20].find(n => span / n <= W / 58) || 25;
+  years.forEach((year, i) => { if (year % step === 0) parts.push(svg("text", { x: x(i), y: H - 6, "text-anchor": i < 1 ? "start" : i > span - 1 ? "end" : "middle" }, year)); });
+  const now = r.last - r.train;
+  parts.push(svg("line", { x1: x(now), x2: x(now), y1: top, y2: H - bottom, stroke: "var(--axis)" }));
+  for (const [n, lower, upper, begin] of bands) {
+    const band = years.map((_, i) => i).filter(i => lower[i] !== null && upper[i] !== null);
+    if (!band.length) continue;
+    const from = s[n][begin] === null ? [] : [`${x(begin)},${y(s[n][begin])}`];
+    parts.push(svg("polygon", { points: [...from, ...band.map(i => `${x(i)},${y(upper[i])}`), ...band.reverse().map(i => `${x(i)},${y(lower[i])}`)].join(" "), fill: `var(${LINES[n][1]})`, opacity: 0.15 }));
+  }
+  for (const [n, v, thin] of [...runs.map(l => [...l, true]), ...lines]) {
+    let path = "", pen = false;
+    v.forEach((value, i) => { if (value === null) { pen = false; return; } path += `${pen ? "L" : "M"}${x(i).toFixed(1)},${y(value).toFixed(1)}`; pen = true; });
+    const look = { d: path, fill: "none", stroke: `var(${LINES[n][1]})`, "stroke-width": thin ? 1 : DASHES[n] ? 1.5 : 2, opacity: thin ? 0.55 : 1, "stroke-linejoin": "round", "stroke-linecap": "round" };
+    if (DASHES[n]) look["stroke-dasharray"] = DASHES[n];
+    parts.push(svg("path", look));
+  }
+  const cross = svg("line", { y1: top, y2: H - bottom, stroke: "var(--ink-2)", visibility: "hidden" }), dots = svg("g", {});
+  box.replaceChildren(...parts, cross, dots);
+
+  let at = now;
+  const show = (i, px, py) => {
+    at = i;
+    cross.setAttribute("x1", x(i)); cross.setAttribute("x2", x(i)); cross.setAttribute("visibility", "visible");
+    const here = lines.filter(([, v]) => v[i] !== null);
+    dots.replaceChildren(...here.map(([n, v]) => svg("circle", { cx: x(i), cy: y(v[i]), r: 4, fill: `var(${LINES[n][1]})`, stroke: "var(--surface)", "stroke-width": 2 })));
+    const tip = $("tip"), rows = here.map(([n, v]) => el("div", {}, key(n), el("b", {}, number(v[i])), el("span", {}, (n === "sim" || n === "forecast") && r.models.length === 1 ? LINES[n][0].replace(", average", "") : LINES[n][0])));
+    for (const [n, lower, upper] of bands) if (lower[i] !== null) rows.push(el("div", {}, key(n, true), el("b", {}, `${number(lower[i])} to ${number(upper[i])}`), el("span", {}, "80% range")));
+    tip.replaceChildren(el("strong", {}, String(years[i])), ...(rows.length ? rows : [el("div", {}, "No data")]));
+    tip.hidden = false;
+    const w = tip.offsetWidth, h = tip.offsetHeight;
+    tip.style.left = `${px + 16 + w > innerWidth ? Math.max(px - w - 16, 4) : px + 16}px`;
+    tip.style.top = `${Math.max(Math.min(py - h / 2, innerHeight - h - 4), 4)}px`;
+  };
+  const hide = () => { cross.setAttribute("visibility", "hidden"); dots.replaceChildren(); $("tip").hidden = true; };
+  box.onpointermove = box.onpointerdown = e => {
+    const area = box.getBoundingClientRect(), i = Math.round((e.clientX - area.left - left) / (W - left - right) * span);
+    show(Math.min(Math.max(i, 0), span), e.clientX, e.clientY);
+  };
+  const beside = () => { const area = box.getBoundingClientRect(); show(at, area.left + x(at), area.top + H / 2); };
+  box.onpointerleave = hide; box.onblur = hide;
+  box.onfocus = () => { if (box.matches(":focus-visible")) beside(); };
+  box.onkeydown = e => {
+    const move = { ArrowLeft: -1, ArrowRight: 1 }[e.key];
+    if (!move) return;
+    e.preventDefault();
+    at = Math.min(Math.max(at + move, 0), span);
+    beside();
+  };
+}
+
+function fill(table, head, rows) {
+  table.replaceChildren(el("thead", {}, el("tr", {}, ...head.map(h => el("th", { scope: "col" }, h)))),
+    el("tbody", {}, ...rows.map(row => el("tr", {}, ...row.map((c, i) => el(i ? "td" : "th", i ? {} : { scope: "row", style: "font-weight:400" }, c))))));
+}
+
+function drawTables() {
+  const r = state.result, at0 = r.start - r.train, now = r.last - r.train, end = r.years.length - 1;
+  const cell = x => x !== null && Math.abs(x) >= 1e6 ? x.toLocaleString("en-US", { notation: "compact", minimumFractionDigits: 2, maximumFractionDigits: 2 }) : number(x, x !== null && Math.abs(x) >= 1000 ? 0 : 1);
+  const names = GROUPS.flatMap(g => g[1]), many = r.models.length > 1, own = many ? r.models : [];
+  const heads = own.map(m => LINES[m][0]), result = many ? "Average" : LINES[r.models[0]][0];
+  const first = n => { const t = title(n); return el("span", {}, t.label, el("small", {}, `, ${t.unit}`)); };
+  const range = (low, high) => low === null ? "–" : `${cell(low)} to ${cell(high)}`;
+  $("table-text").textContent = `Simulated ${r.start}–${r.last}: values in ${r.last}. ` + (many ? "✓ marks the model closest to the actual value. " : "") + `“–” means that the sources have no measured ${r.last} value.`;
+  fill($("table"), ["", `Actual ${r.start}`, `Actual ${r.last}`, ...heads, result, "80% range"], names.map(n => {
+    const s = r.series[n], real = s.actual[now], values = own.map(m => s[`sim_${m}`][now]);
+    const misses = values.map(v => real === null || v === null ? Infinity : Math.abs(v - real)), best = Math.min(...misses);
+    return [first(n), cell(s.actual[at0]), cell(real), ...values.map((v, i) => misses[i] === best && best < Infinity ? el("b", {}, `✓ ${cell(v)}`) : cell(v)), cell(s.sim[now]), range(s.sim_low[now], s.sim_high[now])];
+  }));
+  $("table-next-text").textContent = `Forecast from ${r.last}: values in ${r.end}`;
+  fill($("table-next"), ["", `Start ${r.last}`, ...heads, result, "80% range", ...(r.changed ? ["Average without the change"] : [])], names.map(n => {
+    const s = r.series[n];
+    return [first(n), cell(s.forecast[now]), ...own.map(m => cell(s[`forecast_${m}`][end])), cell(s.forecast[end]), range(s.low[end], s.high[end]), ...(r.changed ? [cell(s.normal[end])] : [])];
+  }));
+  const label = { actual: "Actual", sim: "Economic model" };
+  $("compared-text").textContent = `Simulated ${r.start}–${r.last}, after training on ${r.train}–${r.start}. Actual growth was ${percent(r.summary.actual)} a year` + (r.summary.trend === null ? "." : `, and simply continuing past growth gives ${percent(r.summary.trend)}.`);
+  fill($("compared"), ["", "GDP growth per year", "Difference from actual, points", "Results closer than “nothing changes”", `Forecast growth to ${r.end}`],
+    r.compared.map(c => [c.name === "average" ? "Average of these" : LINES[c.name][0], percent(c.growth), signed(c.growth - r.summary.actual).replace("%", ""), `${c.closer} of ${c.cases}`, percent(c.forecast)]));
+  $("sources-text").textContent = `Percentage points per year, ${r.start}–${r.last}. Only the economic model can explain its growth.`;
+  fill($("sources"), ["", ...r.sources.columns.map(c => label[c])], r.sources.rows.map(([n, ...v]) => [n[0].toUpperCase() + n.slice(1), ...v.map(x => number(x, 2))]));
+  $("sheet-text").textContent = `Economic model, ${r.last}, % of GDP. Every line adds up to zero, because one side's debt is the other side's asset.`;
+  fill($("sheet"), ["", ...r.sheet.columns], r.sheet.rows.map(([n, ...v]) => [n, ...v.map(x => number(x, 1))]));
+}
+
+function drawNotes() {
+  const r = state.result, info = state.info, notes = [];
+  if (r.guessed_past.length) notes.push(`No measured ${r.start} value, so the simulation starts from an estimate: ${r.guessed_past.join(", ")}.`);
+  if (r.guessed_latest.length) notes.push(`No measured ${r.last} value, so the forecast starts from an estimate and is less certain than its range shows: ${r.guessed_latest.join(", ")}.`);
+  for (const [year, list] of [[r.start, info.past_warnings], [r.last, info.latest_warnings]]) notes.push(...list.map(w => `${year} data: ${w}.`));
+  if (r.start < 1965) notes.push("Fertility and life expectancy stay the same in simulations from before 1965, because there are no earlier years to learn their usual change from.");
+  if (r.edited.past) notes.push(`You changed ${r.edited.past} of the ${r.start} values, so the simulation no longer describes what the real country started from.`);
+  if (r.edited.latest) notes.push(`You changed ${r.edited.latest} of the ${r.last} values used by the forecast.`);
+  if (r.changed) notes.push("The 80% range doesn't include doubts about the effect of a “what if” change.");
+  if (r.summary.official_population) notes.push(`The World Bank projects a population of ${number(r.summary.official_population / 1e6, 1)} million in ${r.end}.`);
+  notes.push("A single run is one possible path, with ups and downs copied from how reality departed from past simulations of other countries. Which years they fall in is random. The thick line is the models' own path and leaves such shocks out, so it is smoother than reality.");
+  notes.push("In past simulations of 112 countries, reality was inside the 80% range about 80% of the time, up to 40 years ahead. Countries hit by wars or crises miss more often.");
+  if (r.models.length > 1 || r.models[0] !== "economic") notes.push("The learning models know nothing about economics, so their results don't have to add up. The two tables on accounts use the economic model.");
+  notes.push("The training years decide what the learning models see. The economic model always uses all earlier years for its rules.");
+  notes.push(`Largest imbalance in the economic model's accounts: ${r.imbalance.toFixed(6)}% of GDP.`);
+  notes.push(`Data downloaded ${info.downloaded}. Sources: World Bank, Penn World Table 11.0, Our World in Data.`);
+  $("notes").replaceChildren(...notes.map(n => el("li", {}, n)));
+}
+
+function download() {
+  const r = state.result;
+  if (!r) return;
+  const names = Object.keys(r.series), kinds = [...new Set([...names.flatMap(n => Object.keys(r.series[n]))])], quote = t => `"${String(t).replaceAll('"', '""')}"`;
+  const rows = [["result", "unit", "year", ...kinds].join(",")];
+  for (const n of names) r.years.forEach((year, i) => rows.push([quote(title(n).label), quote(title(n).unit), year, ...kinds.map(k => r.series[n][k]?.[i] ?? "")].join(",")));
+  const link = el("a", { href: URL.createObjectURL(new Blob([rows.join("\n") + "\n"], { type: "text/csv" })), download: `${r.code}_${r.start}_${r.end}.csv` });
+  link.click();
+  setTimeout(() => URL.revokeObjectURL(link.href), 1000);
+}
+
+// ---------- start
+for (const c of SETUP.countries) $("country").append(el("option", { value: c.code }, c.name));
+$("country").value = "IND";
+setUpChanges();
+let choosing;
+for (const m of SETUP.models) {
+  const input = el("input", { type: "checkbox", id: `m-${m.name}`, checked: m.on });
+  input.addEventListener("change", () => { clearTimeout(choosing); choosing = setTimeout(run, 700); });  // time to tick several
+  $("models").append(el("label", { className: "model" }, input, el("span", {}, m.label, el("small", {}, m.text))));
+}
+$("controls").addEventListener("submit", e => { e.preventDefault(); run(); });
+$("country").addEventListener("change", run);
+$("start").addEventListener("change", run);
+$("train").addEventListener("change", run);
+for (const id of ["count", "years"]) $(id).addEventListener("input", stale);
+for (const id of ["show-runs", "show-models"]) $(id).addEventListener("change", () => { if (state.result) draw(); });
+for (const t of ["past", "latest"]) $(`tab-${t}`).addEventListener("click", () => { state.tab = t; drawInputs(); });
+$("reset").addEventListener("click", () => { state.edits[state.tab] = {}; drawInputs(); run(); });
+$("guided").addEventListener("change", run);
+$("download").addEventListener("click", download);
+let resizing;
+addEventListener("resize", () => { clearTimeout(resizing); resizing = setTimeout(() => { if (state.result) document.querySelectorAll("svg[data-name]").forEach(chart); }, 150); });
+run();
