@@ -5,7 +5,8 @@ from functools import lru_cache
 import numpy as np
 import pandas as pd
 
-from ..data import DataError, load_country
+from ..data import DataError, load_country, recent
+from ..data.country import read_overrides
 from ..engine.growth import simulate
 from ..forecast.past_errors import FORECAST, from_scale, to_scale, usual_swing
 from ..forecast.scenarios import Scenario, apply, outside_path
@@ -103,11 +104,12 @@ def _table(scaled, years, total):
     return table.assign(**{n: table[n] * total / table[SECTORS].sum(axis=1) for n in SECTORS})
 
 
-def simulate_models(known, start, end, models=DEFAULT, runs=500, first=learned.FIRST, settings=FORECAST, outside=None, plain=None, seed=0):
+def simulate_models(known, start, end, models=DEFAULT, runs=500, first=learned.FIRST, settings=FORECAST, outside=None, plain=None, seed=0, carry=False):
     """Simulate from start to end.
 
     known: a CountryData with nothing later than the start. first: the first training year of the learned models.
     settings, outside: changes for the economic model. plain: the CountryData without values changed by the user, if any.
+    carry: the start year is only partly known, so the learned models see last year's values for the rest.
     The learned models don't know about changed values, scenarios or the world economy. They get the effect that the economic model finds.
     """
     models = check_models(models)
@@ -123,6 +125,8 @@ def simulate_models(known, start, end, models=DEFAULT, runs=500, first=learned.F
             base = simulate(plain or known, start, end, FORECAST)
         effect = central["economic"] - _scaled(base)
         past = history(plain or known, first, start)[None]
+        if carry:
+            past[0, -1] = np.where(np.isfinite(past[0, -1]), past[0, -1], past[0, -2])
         for m in others:
             change = learned.path(learned.train(m, first, min(start, learned.FIRST + load_panel().values.shape[1] - 1)), past, end - start)[0]
             change[:, HEAD] = change[:, GDP] - change[:, PEOPLE]
@@ -161,17 +165,32 @@ def simulate_past(country, first, start, end=None, models=DEFAULT, runs=500, ove
     return simulate_models(known, start, end, models, runs, first, outside=outside, plain=plain if overrides is not None else None, seed=seed)
 
 
-def simulate_future(country, years=10, models=DEFAULT, runs=500, overrides=None, scenario=Scenario(), seed=0, start=None):
-    """The standard forecast: learn from all years, then simulate the coming ones. start: forecast from an earlier year, knowing nothing later"""
+def with_estimates(country, overrides=None):
+    """The IMF's estimates up to this year as own values, with the user's own values on top"""
+    table = recent.estimates(load_country(country))
+    if overrides is None:
+        return table
+    own = read_overrides(overrides) if not isinstance(overrides, pd.DataFrame) else overrides
+    return pd.concat([table, own]).drop_duplicates(["year", "variable"], keep="last")
+
+
+def simulate_future(country, years=10, models=DEFAULT, runs=500, overrides=None, scenario=Scenario(), seed=0, start=None, estimates=False):
+    """The standard forecast: learn from all years, then simulate the coming ones.
+
+    start: forecast from an earlier year, knowing nothing later. estimates: start from the IMF's estimates for this year instead of the last measured year"""
     scenario.check()
-    known = load_country(country, overrides, until=start) if overrides is not None else load_country(country, until=start)
+    if estimates and start is not None:
+        raise DataError("A forecast starts either from an earlier year or from this year's estimates")
+    base = with_estimates(country) if estimates else None  # values that everyone gets, so they are not a change by the user
+    values = with_estimates(country, overrides) if estimates else overrides
+    known = load_country(country, values, until=start)
     start = known.last_data_year if start is None else start
     known.starting_point(start)
     plain = None
     if overrides is not None and known.code:  # the learned models see the published history, unless there is none
         try:
-            plain = load_country(country, until=start)
+            plain = load_country(country, base, until=start)
             plain.starting_point(start)
         except DataError:
             plain = None
-    return simulate_models(known, start, start + years, models, runs, learned.FIRST, apply(scenario, FORECAST), outside_path(scenario, known, start, years), plain, seed)
+    return simulate_models(known, start, start + years, models, runs, learned.FIRST, apply(scenario, FORECAST), outside_path(scenario, known, start, years), plain, seed, estimates)

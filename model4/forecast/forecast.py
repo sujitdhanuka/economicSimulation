@@ -32,13 +32,18 @@ class Forecast:
         return rate(self.table.gdp_real[self.end]), rate(self.low.gdp_real[self.end]), rate(self.high.gdp_real[self.end])
 
 
-def forecast(country, start=None, years=YEARS, overrides=None, scenario=Scenario(), models=None, runs=500):
-    """Forecast a country from its latest data, or from an earlier year using only what was known about it then"""
-    from ..models import DEFAULT, simulate_future  # here, because the models use this package too
+def forecast(country, start=None, years=YEARS, overrides=None, scenario=Scenario(), models=None, runs=500, estimates=False):
+    """Forecast a country from its latest data, or from an earlier year using only what was known about it then.
+
+    estimates: start from the IMF's estimates for this year"""
+    from ..models import DEFAULT, simulate_future, with_estimates  # here, because the models use this package too
     if not 1 <= years <= YEARS:
         raise DataError(f"Forecasts can be 1 to {YEARS} years long")
-    full = load_country(country, overrides)
-    s = simulate_future(country, years, models or DEFAULT, runs, overrides, scenario, start=start)
+    if estimates and start is None:
+        full = load_country(country, with_estimates(country, overrides))
+    else:
+        full = load_country(country, overrides)
+    s = simulate_future(country, years, models or DEFAULT, runs, overrides, scenario, start=start, estimates=estimates)
     past = s.start < full.last_data_year
     actual = actual_values(full.values.loc[s.start:min(s.end, full.last_data_year)]) if past else None
     official = full.values.population.get(s.end, np.nan) if not past else np.nan

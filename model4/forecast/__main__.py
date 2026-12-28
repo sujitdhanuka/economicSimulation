@@ -5,7 +5,7 @@ from dataclasses import fields
 
 import pandas as pd
 
-from ..data import BY_NAME, DataError
+from ..data import BY_NAME, DataError, recent
 from ..models import DEFAULT, MODELS, testing
 from . import past_errors
 from .forecast import forecast
@@ -36,8 +36,10 @@ def largest_gap(f, normal):
     return year, gap[year]
 
 
-def show(f, normal):
+def show(f, normal, estimates=False):
     print(f"{f.name}: forecast from {f.start} to {f.end}\n")
+    if estimates:
+        print(f"The {f.start} values are IMF estimates, published on {recent.dates()['published']}, not measured. The ranges don't include doubts about them.\n")
     middle, low, high = f.growth()
     print(f"GDP growth, average per year: {middle:.1f}%, 80% range " + (f"{low:.1f}% to {high:.1f}%" if pd.notna(low) else "not available (too few past forecasts to learn from)"))
     if len(f.models) > 1:
@@ -74,9 +76,9 @@ def show(f, normal):
 
 
 def compare_presets(a):
-    normal = forecast(a.country, a.start, a.years, a.data, models=a.models)
+    normal = forecast(a.country, a.start, a.years, a.data, models=a.models, estimates=a.latest)
     rows = {"normal forecast": (normal, "")}
-    rows |= {name: (forecast(a.country, a.start, a.years, a.data, s, a.models), text) for name, (text, s) in PRESETS.items()}
+    rows |= {name: (forecast(a.country, a.start, a.years, a.data, s, a.models, estimates=a.latest), text) for name, (text, s) in PRESETS.items()}
     print(f"{normal.name}: what-if scenarios, {normal.start} to {normal.end}\n")
     out = {}
     for name, (f, text) in rows.items():
@@ -94,6 +96,7 @@ def main():
     parser.add_argument("country", nargs="?", help="name or three-letter code")
     parser.add_argument("--years", type=int, default=past_errors.YEARS, help="1 to 10")
     parser.add_argument("--from", dest="start", type=int, metavar="YEAR", help="forecast from an earlier year, using only what was known then, and show what happened")
+    parser.add_argument("--latest", action="store_true", help="start from the IMF's estimates for this year instead of the last measured year")
     parser.add_argument("--models", nargs="+", default=list(DEFAULT), help=f"one or more of {', '.join(MODELS)}. The forecast is their average")
     parser.add_argument("--scenario", action="append", choices=PRESETS, default=[], help="a ready-made what-if. Repeat to combine several")
     parser.add_argument("--compare", action="store_true", help="show all ready-made scenarios side by side")
@@ -118,8 +121,8 @@ def main():
     scenario = Scenario(**{f.name: getattr(a, f.name) for f in fields(Scenario)})
     for name in a.scenario:
         scenario += PRESETS[name][1]
-    result = forecast(a.country, a.start, a.years, a.data, scenario, a.models)
-    show(result, forecast(a.country, a.start, a.years, a.data, models=a.models) if scenario != Scenario() else None)
+    result = forecast(a.country, a.start, a.years, a.data, scenario, a.models, estimates=a.latest)
+    show(result, forecast(a.country, a.start, a.years, a.data, models=a.models, estimates=a.latest) if scenario != Scenario() else None, a.latest)
     if a.export:
         pd.concat([result.table, result.low.add_suffix("_low"), result.high.add_suffix("_high")], axis=1).to_csv(a.export)
         print("\nSaved", a.export)

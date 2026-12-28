@@ -119,6 +119,19 @@ The standard forecast is the average of this model and the boosted trees describ
 The 80% range is the middle 80% of the errors in past simulations of other countries, for the same number of years ahead. Errors are measured on a log, logit or similar scale. They are first divided by
 √(how much that result usually swings in the country / in the typical country), kept between √0.4 and √2.5, and then multiplied back for the country being forecast. Government debt and the lending rate skip this step.
 
+**Starting from this year's estimates** (optional). GDP, GDP per head, population and the exchange rate continue from the last measured year with the IMF's growth. Inflation and the current account are taken as they are.
+Reserves and foreign debt keep their ratio to GDP, and everything else is estimated as usual. The learned models see last year's value where there is no estimate.
+
+## The quarterly simulation
+
+`models/quarterly.py` is separate from the yearly models. For each result it predicts the change over the next 1 to 20 quarters from the levels and changes of all results, the result's own averages, and the world median.
+A forecast from a quarter only learns from figures up to that quarter. The figures are today's revised ones, which were not all known at the time.
+
+- **Boosted trees** and a **linear model** learn from all countries. **Return to normal** closes half of the gap to the country's five-year average, half of that within a year.
+- A value that isn't published yet is replaced by the last one, up to four quarters old.
+- **80% ranges** come from the misses of the same models in other countries, in simulations from every second quarter since 2016. They are fitted to how much a country's figures usually swing, with half weight: without it, calm countries got ranges that were too wide and restless ones too narrow. The country itself is left out.
+- Results are simulated separately, so spending doesn't add up to GDP exactly.
+
 ## The learned models
 
 `boosted`, `neural` and `similar` (in `models/`) have no economic rules. For every country and year in the training period they see:
@@ -209,5 +222,6 @@ Change them with `Settings(name=value)` in Python.
 | Barro-Lee, through the World Bank | Years of schooling, for information |
 | Penn World Table 11.0, Feenstra, Inklaar and Timmer (CC BY 4.0), doi:10.34894/FABVLR | Capital, productivity, employment, skills, labour share, depreciation |
 | Our World in Data | Oil price |
+| IMF, World Economic Outlook and quarterly statistics | Shown for comparison. This year's estimates only when a forecast starts from them |
 
 Every variable, its source code and how gaps are filled are listed in `data/variables.py`. Published values that can't be right are left out. Most come from mixing old and new currencies after a reform (limits in `POSSIBLE`, `data/sources.py`).

@@ -28,6 +28,9 @@ The models learn from the training years you choose. The years after them are si
 - open any chart in a larger window with the zoom icon in its corner
 - change the starting values of the simulation or the forecast: 15 main ones, and 24 more under Advanced
 - try a ready-made or your own "what if" change
+- see the newest yearly and quarterly figures, and the IMF's outlook next to the forecast
+- choose the year the forecast starts from: an earlier one, to compare it with what really happened, or this year with the IMF's estimates
+- switch to quarterly data, to simulate and forecast quarter by quarter
 - download all results as a CSV
 
 Changing one value also moves the numbers linked to it, so that the start stays consistent:
@@ -91,7 +94,7 @@ Run these from the project's main folder.
 python -m model4.data India 1975
 ```
 
-The data of all 217 countries is saved in `data/cache` (46 MB), so everything works offline. Three have no GDP data: Gibraltar, North Korea and the British Virgin Islands.
+The data of all 217 countries is saved in `data/cache` (50 MB), so everything works offline. Three have no GDP data: Gibraltar, North Korea and the British Virgin Islands.
 They can only be used with your own values. To get newer figures:
 
 ```bash
@@ -102,6 +105,39 @@ python -m model4.data --download-all --refresh         # all of them, a few minu
 If a download fails, the saved copy is kept. A damaged file is downloaded again by itself.
 
 Options: `--data my_values.csv` (your own values), `--export out.csv` (save every year), `--refresh` (download again), `--variables` (list variable names).
+
+## This year and quarterly figures
+
+The World Bank publishes a year after it ends. For anything newer, the IMF's figures are used:
+
+```bash
+python -m model4.data India --latest                   # yearly figures with this year's estimates, and the last 8 quarters
+python -m model4.data --latest --refresh               # download the newest ones for all countries, about half a minute
+python -m model4.data India --latest --export q.csv    # save all quarters since 2010
+python -m model4.forecast India --latest               # start the forecast from this year's estimates
+```
+
+- **Yearly**: the World Economic Outlook, for 190 of the 217 countries. It comes out in April and October. Figures for this year are estimates, not measurements, so the standard forecast doesn't start from them.
+- **Quarterly**, since 2010: growth, inflation, unemployment, spending and trade as shares of GDP, the current account, lending rates and exchange rates. Inflation covers 196 countries and GDP growth 108. Many poorer countries publish no quarterly GDP.
+- The quarterly simulation below uses them. The yearly models work with whole years and don't learn from quarters.
+- Growth from a year earlier uses unadjusted figures where possible. Shares of GDP are seasonally adjusted where possible, except the current account.
+- Some countries, such as India, use fiscal years for yearly figures but calendar quarters for quarterly ones.
+- Quarterly values are left out when they contradict the IMF's own yearly figures. China's GDP level moved to a new base year in 2026, which looked like 9% growth. Its quarterly growth therefore stops in 2025.
+
+## Quarterly simulation
+
+```bash
+python -m model4.models.quarterly India                               # the next 8 quarters
+python -m model4.models.quarterly India --from 2023Q1 --quarters 12   # knowing nothing later, next to what really happened
+python -m model4.models.quarterly                                     # how good the models were in the past
+```
+
+In the web app, set "Data" to "Quarterly". It covers growth, inflation, unemployment, lending rates, spending, trade and the current account, up to 20 quarters.
+
+- Three models: boosted trees, a linear model, and a simple return to normal. They learn from all countries since 2010. Their average is the default, because it was the most reliable from a year ahead.
+- Tested on past quarters since 2016: from a year ahead, growth is missed by 17 to 27% less than when assuming that nothing changes, and inflation by up to 15% less. For spending shares and lending rates the gain is small.
+- The economic model isn't included, because capital, skills and most accounts are only published by year. So there are no "what if" changes or starting values to edit.
+- A new starting quarter is trained once, which takes about ten seconds.
 
 ## Your own data
 
@@ -137,6 +173,7 @@ Some published values can't be right, such as Somalia's government debt of over 
 - World Bank: World Development Indicators, Worldwide Governance Indicators, population projections (CC BY 4.0), and Barro-Lee schooling data
 - Penn World Table 11.0, Groningen Growth and Development Centre (CC BY 4.0), doi:10.34894/FABVLR
 - Our World in Data: crude oil price
+- International Monetary Fund: World Economic Outlook, and quarterly national accounts, prices, labour, balance of payments, interest and exchange rates (data.imf.org)
 
 ## Simulation
 

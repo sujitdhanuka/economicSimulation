@@ -2,14 +2,14 @@
   color-scheme: light;
   --surface: #ffffff; --page: #f9f9f9; --ink: #191919; --ink-2: #666666; --grid: #e7e7e7; --axis: #c2c2c2; --border: rgba(11, 11, 11, .12);
   --actual: #257de0; --simulated: #f47230; --forecast: #00b894; --accent: #2370cd; --bad: #b3261e; --changed: #cce3fd;
-  --economic: #f2a600; --boosted: #6a4ce2; --neural: #ee7fac; --similar: #008a17;
+  --economic: #f2a600; --boosted: #6a4ce2; --neural: #ee7fac; --similar: #008a17; --linear: #ee7fac; --steady: #008a17;
 }
 @media (prefers-color-scheme: dark) {
   :root {
     color-scheme: dark;
     --surface: #191919; --page: #0b0b0b; --ink: #efefef; --ink-2: #9c9c9c; --grid: #303030; --axis: #474747; --border: rgba(255, 255, 255, .14);
     --actual: #338ced; --simulated: #e76624; --forecast: #00a888; --accent: #2370cd; --bad: #ff8a80; --changed: #0f4a96;
-    --economic: #d28e05; --boosted: #9887ef; --neural: #e24d8b; --similar: #0aac23;
+    --economic: #d28e05; --boosted: #9887ef; --neural: #e24d8b; --similar: #0aac23; --linear: #e24d8b; --steady: #0aac23;
   }
 }
 * { box-sizing: border-box; }
@@ -22,7 +22,7 @@ h3 { font-size: 14px; margin: 22px 0 8px; }
 #controls { display: flex; flex-wrap: wrap; gap: 8px 16px; align-items: center; }
 #country { max-width: 210px; }
 #train, #start, #years, #count { width: 72px; }
-#years { width: 56px; }
+#years, #q-count { width: 56px; }
 #views { display: inline-flex; flex-wrap: wrap; gap: 4px 16px; }
 .model { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 0 8px; padding: 5px 0; align-items: start; cursor: pointer; }
 .model input { margin-top: 3px; }
@@ -94,6 +94,10 @@ th { font-weight: 600; vertical-align: bottom; }
 thead th { white-space: normal; }
 th:first-child, td:first-child { text-align: left; padding-left: 0; }
 #table th:first-child, #table-next th:first-child { position: sticky; left: 0; background: var(--surface); white-space: normal; min-width: 130px; }
+#latest { scroll-margin-top: 70px; }
+#views a { color: var(--accent); }
+#quarters { margin-bottom: 18px; }
+body[data-mode=year] .quarterly, body[data-mode=quarter] .yearly { display: none !important; }
 #short { margin: 0; }
 #short button { margin-left: 6px; }
 #table-next-text { margin-top: 22px; }

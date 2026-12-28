@@ -7,15 +7,20 @@
 <link rel="icon" href="data:,">
 <link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}">
 </head>
-<body>
+<body data-mode="year">
 <header>
   <h1>Country growth simulator</h1>
   <form id="controls">
     <label>Country <select id="country"></select></label>
-    <label title="All models learn from what happened in these years">Train on <input id="train" type="number" step="1" min="{{ setup.first }}" value="{{ setup.first }}"></label>
-    <label title="The simulation starts here and is told nothing later">to <input id="start" type="number" step="1" value="2000"></label>
-    <label>Forecast years <input id="years" type="number" min="1" max="{{ setup.years }}" step="1" value="{{ setup.years }}"></label>
-    <label title="More runs give steadier ranges">Runs <input id="count" type="number" min="{{ setup.runs[0] }}" max="{{ setup.runs[1] }}" step="1" value="500"></label>
+    <label>Data <select id="mode"><option value="year">Yearly</option><option value="quarter">Quarterly</option></select></label>
+    <label class="yearly" title="All models learn from what happened in these years">Train on <input id="train" type="number" step="1" min="{{ setup.first }}" value="{{ setup.first }}"></label>
+    <label class="yearly" title="The simulation starts here and is told nothing later">to <input id="start" type="number" step="1" value="2000"></label>
+    <label class="yearly" title="The forecast starts here and is told nothing later">Forecast from <select id="begin"></select></label>
+    <label class="yearly">Forecast years <input id="years" type="number" min="1" max="{{ setup.years }}" step="1" value="{{ setup.years }}"></label>
+    <label class="yearly" title="More runs give steadier ranges">Runs <input id="count" type="number" min="{{ setup.runs[0] }}" max="{{ setup.runs[1] }}" step="1" value="500"></label>
+    <label class="quarterly" title="The models learn from all countries up to this quarter. The simulation starts here and is told nothing later">Simulate from <select id="q-start"></select></label>
+    <label class="quarterly" title="The forecast starts here and is told nothing later">Forecast from <select id="q-begin"></select></label>
+    <label class="quarterly">Quarters ahead <input id="q-count" type="number" min="1" max="{{ setup.quarters.longest }}" step="1" value="8"></label>
     <button id="run" type="submit">Run</button>
     <span id="status" role="status"></span>
   </form>
@@ -27,9 +32,14 @@
     <section class="card">
       <h2>Models</h2>
       <p class="muted">Pick one or more. The result is their average.</p>
-      <div id="models"></div>
+      <div id="models" class="yearly"></div>
+      <div id="q-models" class="quarterly"></div>
     </section>
-    <section class="card">
+    <section class="card quarterly">
+      <h2>About the quarterly simulation</h2>
+      <p class="muted">It covers growth, prices, jobs, spending and trade, and works best for one to three years ahead. Starting values and “what if” changes need the economic model, which only works with yearly data.</p>
+    </section>
+    <section class="card yearly">
       <h2>Starting values</h2>
       <div class="tabs" role="group" aria-label="Which starting values to change">
         <button type="button" id="tab-past" aria-pressed="true"></button>
@@ -39,7 +49,7 @@
       <div id="inputs"></div>
       <button type="button" id="reset" class="plain">Back to the actual values</button>
     </section>
-    <section class="card">
+    <section class="card yearly">
       <h2>What if…</h2>
       <p class="muted">Changes to the forecast. 0 means no change.</p>
       <label class="stack">Ready-made <select id="preset"><option value="">None</option></select></label>
@@ -56,11 +66,18 @@
       <span id="views" role="group" aria-label="What the charts show">
         <label class="check"><input type="checkbox" id="show-runs" checked> Single runs</label>
         <label class="check"><input type="checkbox" id="show-models"> Each model</label>
-        <label class="check"><input type="checkbox" id="guided"> Use actual world growth and oil prices</label>
+        <label class="check yearly"><input type="checkbox" id="guided"> Use actual world growth and oil prices</label>
+        <a href="#latest" class="yearly">Latest and quarterly figures</a>
       </span>
       <button type="button" id="download" class="plain">Download CSV</button>
     </div>
     <div id="charts"></div>
+    <section class="card yearly" id="latest">
+      <h2>Latest figures</h2>
+      <p class="muted" id="latest-text"></p>
+      <div class="scroll"><table id="latest-table"></table></div>
+    </section>
+    <div id="quarters" class="yearly"></div>
     <section class="card">
       <h2>How close each model came</h2>
       <p class="muted" id="compared-text"></p>
@@ -70,7 +87,7 @@
       <h2>All results as a table</h2>
       <div class="scroll"><table id="table"></table></div>
     </section>
-    <div class="pair">
+    <div class="pair yearly">
       <section class="card"><h2>Where growth came from</h2><p class="muted" id="sources-text"></p><div class="scroll"><table id="sources"></table></div></section>
       <section class="card"><h2>Who owns and owes what</h2><p class="muted" id="sheet-text"></p><div class="scroll"><table id="sheet"></table></div></section>
     </div>

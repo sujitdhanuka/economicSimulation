@@ -39,6 +39,8 @@ Choose a country, the years to train on and one or more models. The simulator le
 - **22 results**: growth, population, jobs, spending, trade, sectors, debt, credit, inflation and more.
 - **Ranges**: up to 5,000 runs, with 80% ranges measured on past simulations of 112 countries.
 - **What if**: change the starting values, or try more investment, faster schooling, a world recession or an oil shock.
+- **Newest figures**: this year's IMF estimates and quarterly data up to the third quarter of 2026.
+- **Yearly or quarterly**: simulate and forecast year by year, or quarter by quarter since 2010, from a starting point you choose.
 - **Works offline**: the data of all countries is included.
 
 The same from the command line:
@@ -73,4 +75,4 @@ They cover model 4, take a few minutes and don't need the internet.
 
 ## Data sources
 
-World Bank (CC BY 4.0), Penn World Table 11.0 (CC BY 4.0, doi:10.34894/FABVLR), Barro-Lee schooling data and Our World in Data. Details are in [model4/README.md](model4/README.md#sources).
+World Bank (CC BY 4.0), Penn World Table 11.0 (CC BY 4.0, doi:10.34894/FABVLR), Barro-Lee schooling data, the IMF and Our World in Data. Details are in [model4/README.md](model4/README.md#sources).

@@ -7,13 +7,14 @@ import numpy as np
 import pandas as pd
 from flask import Flask, jsonify, render_template, request
 
-from ..data import BY_NAME, DataError, load_country, sources
+from ..data import BY_NAME, DataError, load_country, recent, sources
 from ..engine import balance_sheets, compare
 from ..engine.history import actual_values
 from ..forecast import PRESETS, Scenario
 from ..forecast.past_errors import FORECAST, RESULTS, YEARS, to_scale
 from ..forecast.scenarios import LIMITS
-from ..models import DEFAULT, EXAMPLES, FIRST, MODELS, RUNS, SHORTEST_TRAINING, check_models, simulate_future, simulate_past, wider
+from ..models import quarterly
+from ..models import DEFAULT, EXAMPLES, FIRST, MODELS, RUNS, SHORTEST_TRAINING, check_models, simulate_future, simulate_past, wider, with_estimates
 from .inputs import describe, to_overrides
 
 app = Flask(__name__)
@@ -67,6 +68,28 @@ def _country(code):
     return load_country(code)
 
 
+@lru_cache(maxsize=8)
+def _known_in(code, year):
+    """The data a forecast from this year starts from: nothing later, and the IMF's estimates for a year that wasn't measured yet"""
+    last = _country(code).last_data_year
+    return load_country(code, with_estimates(code)) if year > last else load_country(code, until=year) if year < last else _country(code)
+
+
+@lru_cache(maxsize=8)
+def _newest_begin(code):
+    """The newest year a forecast can start from"""
+    try:
+        return int(recent.estimates(_country(code)).year.max())
+    except DataError:  # no estimates for this country
+        return int(_country(code).last_data_year)
+
+
+def _begins(code, start, last):
+    """Years the forecast can start from"""
+    newest = _newest_begin(code)
+    return [*range(start, last + 1), *([newest] if newest > last else [])]
+
+
 def _whole(value, name, low, high):
     if isinstance(value, bool) or not isinstance(value, int) or not low <= value <= high:
         raise BadRequest(f"{name} must be a whole number from {low} to {high}")
@@ -94,8 +117,14 @@ def _measured(data, start, end):
     return table
 
 
-def _guessed(quality):
-    return [BY_NAME[s].label for s, _ in RESULTS.values() if quality[s] in ("estimated", "assumed")]
+def _guessed(data, year):
+    """Results without a measured value in that year, and the last year that has one"""
+    out = []
+    for s, _ in RESULTS.values():
+        if data.quality.at[year, s] in ("estimated", "assumed"):
+            known = data.quality.index[data.quality[s].isin(["observed", "calculated", "user"]) & (data.quality.index <= year)]
+            out.append(dict(label=BY_NAME[s].label, last=int(known.max()) if len(known) else None))
+    return out
 
 
 def _closeness(table, actual, start, last):
@@ -126,7 +155,8 @@ def home():
     countries = sources.countries()[["code", "name"]].sort_values("name").to_dict("records")
     results = {n: dict(label=BY_NAME[s].label, unit=BY_NAME[s].unit) for n, (s, _) in RESULTS.items()}
     return render_template("index.html", setup=dict(countries=countries, changes=changes, presets=presets, results=results, years=YEARS, first=FIRST, shortest=SHORTEST_TRAINING, runs=RUNS,
-                                                     models=[dict(name=m, label=label, text=text, on=m in DEFAULT) for m, (label, text) in MODELS.items()]))
+                                                     models=[dict(name=m, label=label, text=text, on=m in DEFAULT) for m, (label, text) in MODELS.items()],
+                                                     quarterly=[dict(name=m, label=label, text=text, on=True) for m, (label, text) in quarterly.MODELS.items()], quarters=dict(longest=quarterly.LONGEST)))
 
 
 @app.get("/api/inputs")
@@ -134,11 +164,43 @@ def inputs():
     code, name = sources.find_country(request.args.get("country", ""))
     with _lock:
         data = _country(code)
-    first, last = _years(data)
-    start = request.args.get("start", type=int)
-    start = min(max(start if start is not None else first, first), last - 1)
-    return jsonify(code=code, name=name, first=first, last=last, start=start, downloaded=str(data.downloaded), past=describe(data, start), latest=describe(data, last),
-                   past_warnings=data.warnings(start), latest_warnings=data.warnings(last))
+        first, last = _years(data)
+        start = request.args.get("start", type=int)
+        start = min(max(start if start is not None else first, first), last - 1)
+        begins, begin = _begins(code, start, last), request.args.get("begin", last, type=int)
+        begin = begin if begin in begins else last if begin > last else start
+        newest = _known_in(code, begin)
+    return jsonify(code=code, name=name, first=first, last=last, start=start, downloaded=str(data.downloaded), past=describe(data, start), latest=describe(newest, begin), begin=begin, begins=begins,
+                   past_warnings=data.warnings(start), latest_warnings=newest.warnings(begin))
+
+
+@app.get("/api/latest")
+def latest():
+    """The IMF's newest yearly and quarterly figures, next to the World Bank's"""
+    code, name = sources.find_country(request.args.get("country", ""))
+    with _lock:
+        dates = recent.dates()
+        try:
+            data = _country(code)
+        except DataError:
+            data = None  # no GDP data, but there may still be other figures
+        table, measured_until = recent.outlook(code)
+        quarters = recent.quarters(code)
+    year = recent.this_year()
+    years, before = [year - 2, year - 1, year, year + 1], year - 1
+
+    def bank(column):
+        ok = data is not None and before in data.values.index and data.quality.at[before, column] == "observed"
+        return float(data.values.at[before, column]) if ok else None
+
+    world_bank = {n: bank(n) for n in ("gdp_usd", "population", "inflation", "unemployment", "current_account", "gross_investment")}
+    world_bank["investment"] = world_bank.pop("gross_investment")
+    if bank("gdp_real") and before - 1 in data.values.index and data.quality.at[before - 1, "gdp_real"] == "observed":
+        world_bank["growth"] = 100 * (data.values.gdp_real[before] / data.values.gdp_real[before - 1] - 1)
+    rows = [dict(name=n, label=label, unit=unit, values=_list(table[n], years), world_bank=world_bank.get(n)) for n, (_, label, unit) in recent.OUTLOOK.items() if n not in recent.HIDDEN]
+    return jsonify(code=code, name=name, years=years, measured_until=measured_until, rows=rows if len(table) else [], **dates,
+                   quarters=[f"{q[:4]} {q[4:]}" for q in quarters.index],
+                   quarterly=[dict(name=n, label=label, unit=unit, values=_list(quarters[n], quarters.index)) for n, (label, unit) in recent.QUARTERLY.items() if quarters[n].notna().sum() > 3])
 
 
 @app.post("/api/run")
@@ -166,13 +228,20 @@ def run():
             if k not in known or isinstance(x, bool) or not isinstance(x, (int, float)):
                 raise BadRequest(f"The change in {k} must be a number")
         scenario = Scenario(**changes).check()
-        overrides, latest = to_overrides(data, start, edits), to_overrides(data, last, latest_edits)
+        begins = _begins(code, start, last)
+        begin = _whole(body.get("begin", last), "The year the forecast starts from", start, begins[-1])
+        if begin not in begins:
+            raise BadRequest(f"The forecast can't start from {begin}")
+        newest, base = _known_in(code, begin), dict(estimates=True) if begin > last else dict(start=begin) if begin < last else {}
+        overrides, latest = to_overrides(data, start, edits), to_overrides(newest, begin, latest_edits)
         accounts = compare(code, start, last, overrides, FORECAST)  # the economic model's own details
         past = simulate_past(code, train, start, last, models, count, overrides, guided)
-        future = simulate_future(code, ahead, models, count, latest, scenario)
-        normal = simulate_future(code, ahead, models, count, latest) if scenario != Scenario() else None
+        future = simulate_future(code, ahead, models, count, latest, scenario, **base)
+        normal = simulate_future(code, ahead, models, count, latest, **base) if scenario != Scenario() else None
 
-    years = list(range(train, last + ahead + 1))
+    end = begin + ahead
+    years = list(range(train, max(end, last) + 1))
+    imf = recent.continued(data, min(years[-1], last + 6)) if recent.outlook(code)[1] else pd.DataFrame()
     actual = _measured(data, min(train, start), last)
     real = data.values.gdp_real
     series = {}
@@ -185,7 +254,9 @@ def run():
             lines["trend"] = accounts.baseline
         for i in range(EXAMPLES):
             lines[f"run{i + 1}"] = pd.Series(past.runs[i, :, j], range(start, last + 1))
-            lines[f"next{i + 1}"] = pd.Series(future.runs[i, :, j], range(last, last + ahead + 1))
+            lines[f"next{i + 1}"] = pd.Series(future.runs[i, :, j], range(begin, end + 1))
+        if n in imf and imf[n].iloc[1:].notna().any():
+            lines["imf"] = imf[n]
         if len(models) > 1:
             for m in models:
                 lines[f"sim_{m}"], lines[f"forecast_{m}"] = past.models[m][n], future.models[m][n]
@@ -196,6 +267,7 @@ def run():
 
     summary = dict(actual=average(real[start], real[last], last - start), sim=past.growth(), sim_low=past.growth(past.low), sim_high=past.growth(past.high),
                    trend=accounts.growth().get("baseline"), forecast=future.growth(), low=future.growth(future.low), high=future.growth(future.high),
+                   forecast_actual=average(real[begin], real[end], ahead) if end <= last else None,
                    normal=normal.growth() if normal else None, inside=_inside(past, actual),
                    gdp_change=100 * (future.table.gdp_real[future.end] / normal.table.gdp_real[future.end] - 1) if normal else None,
                    wider=100 * (wider(models, train, start, last - start).mean() - 1),  # % larger misses after a short training, all results
@@ -214,7 +286,70 @@ def run():
     def grid(table, digits):
         return dict(columns=list(table.columns), rows=[[i, *(float(round(x, digits)) + 0.0 for x in r)] for i, r in zip(table.index, table.to_numpy(float))])
 
-    return jsonify(name=name, code=code, train=train, start=start, last=last, end=last + ahead, years=years, series=series, summary=summary, sheet=grid(sheet, 1), sources=grid(parts, 2),
+    return jsonify(name=name, code=code, train=train, start=start, last=last, begin=begin, end=end, at=dict(start=start - train, last=last - train, begin=begin - train, end=end - train), imf_date=recent.dates()["published"], years=years, series=series, summary=summary, sheet=grid(sheet, 1), sources=grid(parts, 2),
                    models=models, compared=compared, runs=count, guided=guided,
-                   imbalance=float(max(accounts.largest_imbalance(), 0)), guessed_past=_guessed(accounts.quality), guessed_latest=_guessed(data.quality.loc[last]),
+                   imbalance=float(max(accounts.largest_imbalance(), 0)), guessed_past=_guessed(load_country(code, overrides, until=start), start), guessed_latest=_guessed(load_country(code, latest, until=begin) if latest is not None and begin <= last else newest, begin),
                    changed=bool(changes) and scenario != Scenario(), edited=dict(past=len(edits), latest=len(latest_edits)))
+
+
+def _shown(quarter):
+    return f"{quarter[:4]} {quarter[4:]}"
+
+
+@app.get("/api/quarters/inputs")
+def quarter_inputs():
+    """Quarters the quarterly simulation can start from"""
+    code, name = sources.find_country(request.args.get("country", ""))
+    with _lock:
+        last, quarters = quarterly.last_quarter(code), quarterly.load_block().quarters
+    return jsonify(code=code, name=name, quarters=[_shown(q) for q in quarters[quarterly.SHORTEST_TRAINING:last + 1]])
+
+
+@app.post("/api/quarters/run")
+def quarter_run():
+    body = request.get_json(silent=True)
+    if not isinstance(body, dict):
+        raise BadRequest("The request is not valid")
+    code, name = sources.find_country(str(body.get("country", "")))
+    ahead, models = _whole(body.get("quarters", 8), "The forecast length", 1, quarterly.LONGEST), body.get("models", list(quarterly.MODELS))
+    if not isinstance(models, list) or not all(isinstance(m, str) for m in models):
+        raise BadRequest("The request is not valid")
+    models = quarterly.check_models(models)
+    with _lock:
+        last, block = quarterly.last_quarter(code), quarterly.load_block()
+        choices = {_shown(q): i for i, q in enumerate(block.quarters) if quarterly.SHORTEST_TRAINING <= i <= last}
+        start, begin = body.get("start"), body.get("begin", _shown(block.quarters[last]))
+        if not isinstance(start, str) or start not in choices or choices[start] >= last or not isinstance(begin, str) or choices.get(begin, -1) < choices[start]:
+            raise BadRequest(f"Choose quarters from {next(iter(choices))} to {_shown(block.quarters[last])}, and a forecast that doesn't start before the simulation")
+        now, base = choices[start], choices[begin]
+        past = quarterly.simulate(code, now, min(last - now, quarterly.LONGEST), models)
+        future = quarterly.simulate(code, base, ahead, models)
+        actual = quarterly.measured(code)
+    index = [str(q) for q in pd.period_range(block.quarters[0], periods=max(base + ahead, last) + 1, freq="Q")]
+    empty, series, compared = pd.Series(dtype=float), {}, []
+    names = [n for n in quarterly.RESULTS if n in past.table or n in future.table]
+    for n in names:
+        lines = dict(actual=actual[n])
+        for part, (line, low, high, run) in ((past, ("sim", "sim_low", "sim_high", "run")), (future, ("forecast", "low", "high", "next"))):
+            lines |= {line: part.table.get(n, empty), low: part.low.get(n, empty), high: part.high.get(n, empty)}
+            lines |= {f"{run}{i + 1}": r.get(n, empty) for i, r in enumerate(part.runs)}
+            if len(models) > 1:
+                lines |= {f"{line}_{m}": t.get(n, empty) for m, t in part.models.items()}
+        series[n] = {k: _list(x, index) for k, x in lines.items()}
+    shown = {**past.models, **({"average": past.table} if len(models) > 1 else {})}
+    for m, table in shown.items():
+        closer = cases = 0
+        for n in table:
+            real = actual[n].reindex(table.index[1:]).dropna()
+            if len(real):
+                closer, cases = closer + int((real - table[n]).abs().mean() < (real - table[n].iloc[0]).abs().mean()), cases + 1
+        misses = {n: float((actual[n].reindex(table.index[1:]) - table[n]).abs().mean()) for n in ("growth_year", "inflation") if n in table}
+        compared.append(dict(name=m, closer=closer, cases=cases, **{n: None if np.isnan(x) else round(x, 3) for n, x in misses.items()}))
+    real, low, high = (t.reindex(index=past.table.index[1:], columns=past.table.columns) for t in (actual, past.low, past.high))
+    known = real.notna() & low.notna()
+    inside = 100 * float(((real >= low) & (real <= high) & known).to_numpy().sum() / known.to_numpy().sum()) if known.to_numpy().any() else None
+    return jsonify(quarterly=True, code=code, name=name, years=[_shown(q) for q in index], series=series, models=models, compared=compared, inside=inside,
+                   labels={n: dict(label=recent.QUARTERLY[n][0], unit=recent.QUARTERLY[n][1]) for n in names},
+                   start=start, begin=begin, end=_shown(index[base + ahead]), last=_shown(block.quarters[last]), sim_end=_shown(past.table.index[-1]),
+                   at=dict(start=now, last=last, begin=base, end=base + ahead, sim_end=now + len(past.table) - 1),
+                   carried={n: _shown(q) for n, q in future.carried.items()}, missing=[recent.QUARTERLY[n][0] for n in quarterly.RESULTS if n not in names], downloaded=recent.dates()["downloaded"])

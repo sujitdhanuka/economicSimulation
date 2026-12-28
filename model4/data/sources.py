@@ -48,11 +48,11 @@ class DataError(Exception):
     """A problem with the data that the user needs to know about"""
 
 
-def _download(url, tries=3):
+def _download(url, tries=3, headers=None, timeout=20):
     for attempt in range(tries):
         try:
-            request = urllib.request.Request(url, headers={"User-Agent": "python-client"})
-            with urllib.request.urlopen(request, timeout=20) as response:
+            request = urllib.request.Request(url, headers={"User-Agent": "python-client", **(headers or {})})
+            with urllib.request.urlopen(request, timeout=timeout) as response:
                 return response.read()
         except (OSError, http.client.HTTPException) as error:  # OSError includes timeouts and refused connections
             refused = isinstance(error, urllib.error.HTTPError) and error.code < 500 and error.code != 429
