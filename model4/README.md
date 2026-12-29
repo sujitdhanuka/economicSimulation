@@ -19,7 +19,15 @@ python -m model4.web
 
 Then open http://127.0.0.1:5004. It runs on your computer only and can't be reached from others. Use `--port` for another port.
 
-The models learn from the training years you choose. The years after them are simulated without looking at what happened, next to the real numbers. Then comes the forecast. You can:
+The page opens with the forecast in one sentence. The rest is in tabs:
+
+- **Forecast**: the main results, with all 22 charts and a table one click away
+- **What if**: changes and starting values, with their effect always in view
+- **Past accuracy**: the models learn from the training years, then simulate the years after them without looking at what happened, next to the real numbers
+- **Latest data**: the newest yearly and quarterly figures
+- **Details**: what to know about the figures, where growth came from, and who owns and owes what
+
+"Advanced" holds the training years, number of runs and models. You can:
 
 - choose any country and its training years. All years since 1960 is the standard and works best; 10 is the least
 - choose one or more models. The result is their average

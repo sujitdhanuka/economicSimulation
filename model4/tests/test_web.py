@@ -139,3 +139,12 @@ def test_page_refers_only_to_things_that_exist(client):
     page, script = client.get("/").text, client.get("/static/app.js").text
     made = set(re.findall(r'id: "([\w-]+)"', script)) | set(re.findall(r'id="([\w-]+)"', page))
     assert set(re.findall(r'\$\("([\w-]+)"\)', script)) <= made
+
+
+def test_every_part_of_the_page_is_on_an_existing_tab(client):
+    import re
+    page, script = client.get("/").text, client.get("/static/app.js").text
+    views = re.findall(r'"(\w+)"', re.search(r"const VIEWS = \[(.*?)\]", script).group(1))
+    assert [t for t in re.findall(r'id="tab-(\w+)"', page)] == views
+    used = {v for part in re.findall(r'data-views="([\w ]+)"', page) for v in part.split()}
+    assert used == set(views)

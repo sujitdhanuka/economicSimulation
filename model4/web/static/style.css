@@ -38,11 +38,8 @@ button.plain { background: none; color: var(--ink); border-color: var(--axis); }
 .muted, #status { color: var(--ink-2); }
 .muted { margin: 4px 0 8px; font-size: 13px; }
 #error { margin: 12px 20px 0; padding: 10px 14px; border: 1px solid var(--bad); border-radius: 8px; color: var(--bad); background: var(--surface); white-space: pre-line; }
-.layout { display: grid; grid-template-columns: 330px minmax(0, 1fr); gap: 16px; padding: 16px 20px 40px; align-items: start; }
+.layout { display: grid; grid-template-columns: minmax(0, 1fr); gap: 16px; padding: 16px 20px 40px; align-items: start; }
 .card { background: var(--surface); border: 1px solid var(--border); border-radius: 10px; padding: 14px; margin-bottom: 16px; min-width: 0; }
-.tabs { display: flex; gap: 6px; }
-.tabs button { flex: 1; background: none; color: var(--ink); border-color: var(--axis); padding: 5px 6px; }
-.tabs button[aria-pressed=true] { background: var(--accent); border-color: var(--accent); color: #fff; }
 .field { display: grid; grid-template-columns: minmax(0, 1fr) 104px; gap: 2px 8px; align-items: center; padding: 4px 0; }
 .field input { width: 100%; text-align: right; }
 .field small { color: var(--ink-2); display: block; font-size: 12px; }
@@ -94,13 +91,30 @@ th { font-weight: 600; vertical-align: bottom; }
 thead th { white-space: normal; }
 th:first-child, td:first-child { text-align: left; padding-left: 0; }
 #table th:first-child, #table-next th:first-child { position: sticky; left: 0; background: var(--surface); white-space: normal; min-width: 130px; }
-#latest { scroll-margin-top: 70px; }
-#views a { color: var(--accent); }
 #quarters { margin-bottom: 18px; }
+body[data-mode=year][data-view=whatif] .layout, body[data-mode=year][data-view=accuracy] .layout { grid-template-columns: 330px minmax(0, 1fr); }
+#advanced { flex-basis: 100%; border-top: 1px solid var(--grid); padding-top: 10px; }
+.row { display: flex; flex-wrap: wrap; gap: 8px 16px; }
+.models { display: grid; grid-template-columns: repeat(auto-fit, minmax(230px, 1fr)); gap: 0 20px; }
+body.advanced header { position: static; }
+#tabs { display: flex; gap: 4px; padding: 0 20px; background: var(--surface); border-bottom: 1px solid var(--border); overflow-x: auto; }
+#tabs button { background: none; color: var(--ink-2); border: 0; border-bottom: 2px solid transparent; border-radius: 0; padding: 10px 12px; white-space: nowrap; }
+#tabs button:hover { color: var(--ink); }
+#tabs button[aria-selected=true] { color: var(--ink); font-weight: 600; border-bottom-color: var(--accent); }
+#tabs button:focus-visible { outline-offset: -3px; }
+#effect { position: sticky; top: var(--top, 0); z-index: 4; display: flex; flex-wrap: wrap; gap: 6px 16px; align-items: center; padding: 10px 20px; background: var(--surface); border-bottom: 1px solid var(--border); }
+#effect p { margin: 0; }
+#effect b { font-size: 18px; margin-right: 6px; }
+body.advanced #effect { top: 0; }
+#headline { font-size: 22px; line-height: 1.35; margin: 4px 0 6px; text-wrap: pretty; }
+button.link { background: none; border: 0; padding: 0; color: var(--accent); text-decoration: underline; }
+#charts.main .grid { grid-template-columns: repeat(auto-fill, minmax(min(340px, 100%), 1fr)); }
+body[data-view=forecast] #charts.main .grid { grid-template-columns: repeat(auto-fill, minmax(min(380px, 100%), 1fr)); }
+#loading { margin: 60px auto; color: var(--ink-2); font-size: 16px; text-align: center; }
+#show-all { margin-bottom: 18px; }
 body[data-mode=year] .quarterly, body[data-mode=quarter] .yearly { display: none !important; }
 #short { margin: 0; }
 #short button { margin-left: 6px; }
-#table-next-text { margin-top: 22px; }
 td small { color: var(--ink-2); }
 .pair { display: grid; grid-template-columns: repeat(auto-fit, minmax(480px, 1fr)); gap: 0 16px; margin-top: 0; }
 #charts { margin-bottom: 18px; }
@@ -108,6 +122,11 @@ td small { color: var(--ink-2); }
 @media (max-width: 900px) {
   header { position: static; }
   .layout { grid-template-columns: minmax(0, 1fr); padding: 12px; }
-  main { order: -1; }
+  body .layout, body[data-mode=year][data-view] .layout { grid-template-columns: minmax(0, 1fr); }
+  body[data-view=accuracy] main { order: -1; }
+  #effect { top: 0; padding: 8px 12px; }
+  #tabs { padding: 0 2px; gap: 0; }
+  #tabs button { padding: 10px 7px; font-size: 13px; }
+  #headline { font-size: 19px; }
   .pair { grid-template-columns: minmax(0, 1fr); }
 }
