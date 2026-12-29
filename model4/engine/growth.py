@@ -11,6 +11,7 @@ import pandas as pd
 from ..data import DataError
 from .demography import fit_demography
 from .economy import JOBS, SECTORS, Economy
+from .policy import demand, policy_rate
 from .population import Population
 from .productivity import fit_rule, schooling_from_skills, skills_index, world_schooling_pace
 
@@ -50,6 +51,9 @@ class Settings:
     investment_change: float = 0.0  # points of GDP
     government_change: float = 0.0  # government consumption, points of GDP
     budget_change: float = 0.0  # budget balance, points of GDP. Negative = a larger deficit
+    # Short-term policy, from the first year on. See policy.py
+    extra_spending: float = 0.0  # government spending paid for by borrowing, points of GDP. It stays
+    rate_change: float = 0.0  # policy interest rate, points. It returns to normal over a few years
 
 
 def _recent_growth(v, start):
@@ -137,6 +141,8 @@ def simulate(data, start, end, settings=Settings(), given=None, outside=None):
     income_factor = now.gdp_per_head / (now.gdp_ppp / now.population)
     economy = Economy(data, start, settings, invested * 100)
     gap_now, last_output, details = 0.0, None, None
+    pushed = np.concatenate([[0.0], demand(settings.extra_spending, settings.rate_change, end - start)]) / 100  # by policy, on top of the gap
+    higher_rate = np.concatenate([[0.0], policy_rate(settings.rate_change, end - start)])
     recent_growth, carried = _recent_growth(v, start) if settings.momentum else None, 0.0
     rows = []
     for year in range(start, end + 1):
@@ -144,16 +150,16 @@ def simulate(data, start, end, settings=Settings(), given=None, outside=None):
             invested, workers, skills = (float(x) for x in given.loc[year, ["investment_share", "workers", "skills"]])
         push, oil = _outside_effect(outside, year, now.resource_rents, settings) if year > start else (0.0, 0.0)
         gap_now = float(np.clip(settings.gap_fade * gap_now + push, -0.15, 0.15))
-        output = productivity * capital ** share * (skills * workers) ** (1 - share) * np.exp(gap_now)
+        output = productivity * capital ** share * (skills * workers) ** (1 - share) * np.exp(gap_now + pushed[year - start])
         if year == start + 1 and recent_growth is not None:
-            difference = recent_growth - (np.log(output / last_output) - gap_now)
+            difference = recent_growth - (np.log(output / last_output) - gap_now - pushed[1])
             carried = settings.momentum * float(np.clip(difference, -MOST_MOMENTUM, MOST_MOMENTUM))
             productivity *= np.exp(carried)
             output *= np.exp(carried)
         income = income_factor * output / people.total
         fixed = invested * 100 if given is not None else None
         previous = details
-        details = economy.first_year(fixed) if year == start else economy.next_year(output / last_output, income, gap_now, oil, fixed)
+        details = economy.first_year(fixed) if year == start else economy.next_year(output / last_output, income, gap_now, oil, fixed, higher_rate[year - start])
         invested, last_output = economy.fixed / 100, output
         rows.append(dict(year=year, output=output, gdp_real=now.gdp_real * output / now.gdp_ppp, gdp_per_head=income, capital=capital, workers=workers, skills=skills,
                          productivity=productivity, investment_share=economy.fixed, population=people.total, working_age_share=people.working_age / people.total * 100,

@@ -10,9 +10,11 @@ from flask import Flask, jsonify, render_template, request
 from ..data import BY_NAME, DataError, load_country, recent, sources
 from ..engine import balance_sheets, compare
 from ..engine.history import actual_values
+from ..engine.policy import SPENDING_TESTED
 from ..forecast import PRESETS, Scenario
 from ..forecast.past_errors import FORECAST, RESULTS, YEARS, to_scale
 from ..forecast.scenarios import LIMITS
+from ..forecast.unemployment import forecast_unemployment, policy_effects
 from ..models import quarterly
 from ..models import DEFAULT, EXAMPLES, FIRST, MODELS, RUNS, SHORTEST_TRAINING, check_models, simulate_future, simulate_past, wider, with_estimates
 from .inputs import describe, to_overrides
@@ -23,10 +25,12 @@ app.json.sort_keys = False
 _lock = threading.Lock()  # one simulation at a time, so that a download is never started twice
 
 MEASURED = ("observed", "calculated", "interpolated")
+# name -> group, label, unit
 SCENARIO_LABELS = {
-    "productivity": ("Productivity growth", "points per year"), "investment": ("Investment", "points of GDP"), "schooling": ("Pace of schooling", "% faster"),
-    "world": ("World growth, first two years", "points per year"), "oil": ("Oil price", "%"), "trade": ("Growth of trade", "% per year"),
-    "government": ("Government consumption", "points of GDP"), "budget": ("Budget balance", "points of GDP")}
+    "spending": ("Short-term policy", "Extra government spending, borrowed", "points of GDP"), "rate": ("Short-term policy", "Central bank interest rate", "points, first year"),
+    "productivity": ("Long-term growth", "Productivity growth", "points per year"), "investment": ("Long-term growth", "Investment", "points of GDP"), "schooling": ("Long-term growth", "Pace of schooling", "% faster"),
+    "world": ("The rest of the world", "World growth, first two years", "points per year"), "oil": ("The rest of the world", "Oil price", "%"), "trade": ("Who spends and who owes", "Growth of trade", "% per year"),
+    "government": ("Who spends and who owes", "Government consumption, paid for", "points of GDP"), "budget": ("Who spends and who owes", "Budget balance", "points of GDP")}
 
 
 class BadRequest(DataError):
@@ -148,12 +152,12 @@ def _inside(past, actual):
 
 @app.get("/")
 def home():
-    changes = [dict(name=f.name, label=SCENARIO_LABELS[f.name][0], unit=SCENARIO_LABELS[f.name][1], low=LIMITS[f.name][0], high=LIMITS[f.name][1]) for f in fields(Scenario)]
+    changes = [dict(name=f.name, group=SCENARIO_LABELS[f.name][0], label=SCENARIO_LABELS[f.name][1], unit=SCENARIO_LABELS[f.name][2], low=LIMITS[f.name][0], high=LIMITS[f.name][1]) for f in fields(Scenario)]
     order = list(SCENARIO_LABELS)
     changes.sort(key=lambda c: order.index(c["name"]))
     presets = {name: dict(text=text, values=asdict(s)) for name, (text, s) in PRESETS.items()}
     countries = sources.countries()[["code", "name"]].sort_values("name").to_dict("records")
-    results = {n: dict(label=BY_NAME[s].label, unit=BY_NAME[s].unit) for n, (s, _) in RESULTS.items()}
+    results = {n: dict(label=BY_NAME[s].label, unit=BY_NAME[s].unit) for n, (s, _) in RESULTS.items()} | {"unemployment": dict(label=BY_NAME["unemployment"].label, unit=BY_NAME["unemployment"].unit)}
     return render_template("index.html", setup=dict(countries=countries, changes=changes, presets=presets, results=results, years=YEARS, first=FIRST, shortest=SHORTEST_TRAINING, runs=RUNS,
                                                      models=[dict(name=m, label=label, text=text, on=m in DEFAULT) for m, (label, text) in MODELS.items()],
                                                      quarterly=[dict(name=m, label=label, text=text, on=True) for m, (label, text) in quarterly.MODELS.items()], quarters=dict(longest=quarterly.LONGEST)))
@@ -223,9 +227,9 @@ def run():
         edits, latest_edits, changes = (body.get(k) or {} for k in ("past_edits", "latest_edits", "scenario"))
         if not all(isinstance(x, dict) for x in (edits, latest_edits, changes)):
             raise BadRequest("The request is not valid")
-        known = {f.name for f in fields(Scenario)}
+        allowed = {f.name for f in fields(Scenario)}
         for k, x in changes.items():
-            if k not in known or isinstance(x, bool) or not isinstance(x, (int, float)):
+            if k not in allowed or isinstance(x, bool) or not isinstance(x, (int, float)):
                 raise BadRequest(f"The change in {k} must be a number")
         scenario = Scenario(**changes).check()
         begins = _begins(code, start, last)
@@ -262,6 +266,19 @@ def run():
                 lines[f"sim_{m}"], lines[f"forecast_{m}"] = past.models[m][n], future.models[m][n]
         series[n] = {k: _list(s * scale, years) for k, s in lines.items()}
 
+    # unemployment has its own simple forecast, and no simulated past
+    known = load_country(code, latest, until=begin) if latest is not None and begin <= last else newest
+    jobs = forecast_unemployment(known, begin, ahead, scenario)
+    if jobs is not None:
+        lines = dict(actual=data.values.unemployment.where(data.quality.unemployment.isin(MEASURED)), forecast=jobs.forecast, low=jobs.low, high=jobs.high)
+        if normal is not None:
+            lines["normal"] = jobs.normal
+        series["unemployment"] = {k: _list(s, years) for k, s in lines.items()}
+    policy = None
+    if scenario.spending or scenario.rate:
+        effect = policy_effects(known, ahead, scenario)
+        policy = dict(effect={n: [round(float(x), 2) + 0.0 for x in effect[n]] for n in effect}, untested=bool(scenario.spending) and code not in SPENDING_TESTED)
+
     def average(a, b, span):
         return 100 * ((b / a) ** (1 / span) - 1)
 
@@ -288,8 +305,8 @@ def run():
 
     return jsonify(name=name, code=code, train=train, start=start, last=last, begin=begin, end=end, at=dict(start=start - train, last=last - train, begin=begin - train, end=end - train), imf_date=recent.dates()["published"], years=years, series=series, summary=summary, sheet=grid(sheet, 1), sources=grid(parts, 2),
                    models=models, compared=compared, runs=count, guided=guided,
-                   imbalance=float(max(accounts.largest_imbalance(), 0)), guessed_past=_guessed(load_country(code, overrides, until=start), start), guessed_latest=_guessed(load_country(code, latest, until=begin) if latest is not None and begin <= last else newest, begin),
-                   changed=bool(changes) and scenario != Scenario(), edited=dict(past=len(edits), latest=len(latest_edits)))
+                   imbalance=float(max(accounts.largest_imbalance(), 0)), guessed_past=_guessed(load_country(code, overrides, until=start), start), guessed_latest=_guessed(known, begin),
+                   changed=bool(changes) and scenario != Scenario(), policy=policy, edited=dict(past=len(edits), latest=len(latest_edits)))
 
 
 def _shown(quarter):

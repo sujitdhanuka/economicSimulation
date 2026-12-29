@@ -36,7 +36,7 @@ All four models can only be opened on the computer they run on. Models 1 to 3 st
 Choose a country, the years to train on and one or more models. The simulator learns from those years, simulates the years after them without looking at what happened, and shows both side by side.
 
 - **Four models**: growth theory with balanced accounts, boosted trees, a neural network, and similar past situations. The result is the average of the ones you choose.
-- **22 results**: growth, population, jobs, spending, trade, sectors, debt, credit, inflation and more.
+- **23 results**: growth, population, jobs, unemployment, spending, trade, sectors, debt, credit, inflation and more.
 - **Ranges**: up to 5,000 runs, with 80% ranges measured on past simulations of 112 countries.
 - **What if**: change the starting values, or try more investment, faster schooling, a world recession or an oil shock.
 - **Newest figures**: this year's IMF estimates and quarterly data up to the third quarter of 2026.

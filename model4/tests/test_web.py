@@ -148,3 +148,23 @@ def test_every_part_of_the_page_is_on_an_existing_tab(client):
     assert [t for t in re.findall(r'id="tab-(\w+)"', page)] == views
     used = {v for part in re.findall(r'data-views="([\w ]+)"', page) for v in part.split()}
     assert used == set(views)
+
+
+def test_short_term_policy_on_the_page(client, plain):
+    r = run(client, scenario={"rate": 2}).json
+    effect, s, at = r["policy"]["effect"], r["series"], r["at"]
+    assert not r["policy"]["untested"] and len(effect["gdp"]) == 10 and plain["policy"] is None
+    peak = min(range(10), key=lambda i: effect["gdp"][i])
+    year = at["begin"] + peak + 1
+    assert s["gdp_real"]["forecast"][year] < s["gdp_real"]["normal"][year] and s["unemployment"]["forecast"][year] > s["unemployment"]["normal"][year]
+    assert s["unemployment"]["normal"] == plain["series"]["unemployment"]["forecast"]
+    assert s["unemployment"]["low"][year] < s["unemployment"]["forecast"][year] < s["unemployment"]["high"][year]
+    assert run(client, scenario={"spending": 1}).json["policy"]["untested"]  # India was not in that test
+
+
+def test_the_script_expects_missing_unemployment_lines(client):
+    """Unemployment has a forecast, but no simulated past, single runs or separate models"""
+    lines = run(client, models=["economic", "similar"], start=2000).json["series"]["unemployment"]
+    assert set(lines) == {"actual", "forecast", "low", "high"}
+    script = client.get("/static/app.js").text
+    assert "s[`forecast_${m}`][end]" not in script and "s.sim[now]" in script and ".filter(n => r.series[n].sim)" in script

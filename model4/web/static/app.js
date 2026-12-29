@@ -2,13 +2,13 @@
 const $ = id => document.getElementById(id);
 const SETUP = JSON.parse($("setup").textContent);
 const GROUPS = [
-  ["Growth and people", ["gdp_real", "gdp_per_head", "population", "workers", "fertility", "life_expectancy"]],
+  ["Growth and people", ["gdp_real", "gdp_per_head", "population", "workers", "unemployment", "fertility", "life_expectancy"]],
   ["Spending, % of GDP", ["household_consumption", "fixed_investment", "government_consumption"]],
   ["Trade, % of GDP", ["exports", "imports", "current_account"]],
   ["Sectors", ["agriculture", "industry", "services", "agriculture_jobs"]],
   ["Government, banks and prices", ["government_balance", "government_debt", "private_credit", "broad_money", "inflation", "lending_rate"]],
 ];
-const MAIN = ["gdp_real", "gdp_per_head", "population", "workers", "inflation", "government_debt"];  // shown first
+const MAIN = ["gdp_real", "gdp_per_head", "population", "unemployment", "inflation", "government_debt", "workers"];  // the first six that a country has are shown first
 const QUARTER_MAIN = ["growth_year", "inflation", "unemployment", "fixed_investment", "exports", "current_account"];
 const VIEWS = ["forecast", "whatif", "accuracy", "latest", "details"];
 const LINES = { actual: ["What really happened", "--actual"], sim: ["Simulated, average", "--simulated"], forecast: ["Forecast, average", "--forecast"], normal: ["Forecast without the change", "--ink-2"], imf: ["IMF outlook", "--ink"] };
@@ -19,6 +19,12 @@ const QUARTER_GROUPS = [
 ];
 for (const m of [...SETUP.models, ...SETUP.quarterly]) LINES[m.name] = [m.label, `--${m.name}`];
 const DASHES = { economic: "7 3", boosted: "2 3", neural: "9 3 2 3", similar: "4 3", linear: "9 3 2 3", steady: "4 3", normal: "6 4", imf: "1 4" };
+const GROUP_NOTES = {
+  "Short-term policy": "Moves growth and jobs for a few years, then fades. Extra spending stays and adds to debt; the interest rate returns to normal.",
+  "Long-term growth": "Builds up and lasts.",
+  "The rest of the world": "Dearer oil only raises output in countries with large resource income.",
+  "Who spends and who owes": "In this model, these don't change growth.",
+};
 const SHOWN_RUNS = 3;
 const GUESS = ["estimated", "assumed"];
 
@@ -48,8 +54,9 @@ const percent = x => x === null ? "–" : `${number(x, 1)}%`;
 const signed = x => `${x > 0 ? "+" : ""}${number(x, 1)}%`;
 const quarterly = n => n.startsWith("q:") ? state.latest.quarterly.find(q => `q:${q.name}` === n) : null;
 const byQuarter = () => state.mode === "quarter";
-const allGroups = () => state.result.quarterly ? QUARTER_GROUPS.map(([h, names]) => [h, names.filter(n => n in state.result.series)]).filter(g => g[1].length) : GROUPS;
-const groups = () => state.all ? allGroups() : [["Main results", (state.result.quarterly ? QUARTER_MAIN : MAIN).filter(n => n in state.result.series)]];
+const allGroups = () => state.result.quarterly ? QUARTER_GROUPS.map(([h, names]) => [h, names.filter(n => n in state.result.series)]).filter(g => g[1].length) : GROUPS.map(([h, names]) => [h, names.filter(shown)]);
+const shown = n => { const s = state.result.series[n]; return s !== undefined && (state.result.quarterly || !past() || s.sim !== undefined); };  // unemployment has no simulated past
+const groups = () => state.all ? allGroups() : [["Main results", (state.result.quarterly ? QUARTER_MAIN : MAIN).filter(shown).slice(0, 6)]];
 const past = () => state.view === "accuracy";  // the simulated past, or else the forecast
 const side = () => past() ? "past" : "latest";  // which starting values are shown
 const title = n => state.result?.quarterly ? { label: state.result.labels[n].label, unit: `${state.result.labels[n].unit}, by quarter` } : quarterly(n) ? { label: quarterly(n).label, unit: `${quarterly(n).unit}, by quarter` } : n === "gdp_real" ? { label: "Real GDP", unit: `${state.result.start} = 100` } : SETUP.results[n];
@@ -111,13 +118,15 @@ function stale() { state.stale = true; $("status").textContent = "Values changed
 
 // ---------- what if
 function setUpChanges() {
+  let group = "";
   for (const c of SETUP.changes) {
+    if (c.group !== group) $("changes").append(el("h3", {}, group = c.group), el("p", { className: "muted" }, GROUP_NOTES[group]));
     const input = el("input", { type: "number", step: "any", id: `c-${c.name}`, value: 0, min: c.low, max: c.high });
     input.addEventListener("keydown", e => { if (e.key === "Enter") run(); });
     input.addEventListener("input", () => { $("preset").value = ""; $("preset-text").textContent = ""; markChanges(); stale(); });
     $("changes").append(el("div", { className: "field" }, el("label", { htmlFor: `c-${c.name}` }, c.label, el("small", {}, `${c.unit}, ${c.low} to ${c.high}`)), input));
   }
-  for (const name of Object.keys(SETUP.presets)) $("preset").append(el("option", { value: name }, name.replace("-", " ").replace(/^./, x => x.toUpperCase())));
+  for (const name of Object.keys(SETUP.presets)) $("preset").append(el("option", { value: name }, (name === "deficit" ? "Borrow and spend" : name.replace("-", " ")).replace(/^./, x => x.toUpperCase())));
   $("preset").addEventListener("change", () => {
     const preset = SETUP.presets[$("preset").value];
     for (const c of SETUP.changes) $(`c-${c.name}`).value = preset ? preset.values[c.name] : 0;
@@ -271,10 +280,19 @@ function drawEffect() {
   if (!r || r.quarterly) { $("effect-text").textContent = ""; return; }
   const s = r.summary, range = s.low === null ? "" : ` (80% range ${percent(s.low)} to ${percent(s.high)})`, edited = r.edited.latest ? ` It starts from ${r.edited.latest} changed starting value${r.edited.latest > 1 ? "s" : ""}.` : "";
   $("effect-text").replaceChildren(...(state.stale ? ["Values changed. Update to see the effect."]
+    : r.policy ? policyText(r, edited)
     : r.changed ? [el("b", {}, `${signed(s.gdp_change)} GDP in ${r.end}`), ` Growth of ${percent(s.forecast)} a year instead of ${percent(s.normal)}${range}.${edited}`]
     : [el("b", {}, "No change yet"), ` Growth of ${percent(s.forecast)} a year to ${r.end}${range}.${edited} Pick a ready-made change or type your own.`]));
 }
 
+// the largest short-term effect, and when it is over
+function policyText(r, edited) {
+  const p = r.policy.effect, size = p.gdp.map(Math.abs), i = size.indexOf(Math.max(...size)), points = x => `${x > 0 ? "+" : ""}${number(x, 1)}`;
+  if (!size[i]) return [el("b", {}, "No effect in these years")];
+  const gone = size.findIndex((x, j) => j > i && x <= size[i] / 4), normal = r.series.unemployment?.normal[r.at.begin + i + 1] ?? null;
+  const rest = r.summary.gdp_change, jobs = `Unemployment ${points(p.unemployment[i])} points (likely ${points(p.unemployment_low[i])} to ${points(p.unemployment_high[i])})${normal === null ? "" : `, from ${percent(normal)}`}.`;
+  return [el("b", {}, `${signed(p.gdp[i])} GDP in ${r.begin + i + 1}`), ` Likely between ${signed(p.gdp_low[i])} and ${signed(p.gdp_high[i])}. ${jobs} ${gone < 0 ? "" : `Mostly gone by ${r.begin + gone + 1}. `}With all your changes, GDP is ${signed(rest)} in ${r.end}.${edited}`];
+}
 function drawTiles() {
   const r = state.result, s = r.summary, average = r.models.length > 1 ? "average of the models" : LINES[r.models[0]][0].toLowerCase(), end = r.at.end;
   if (past()) {
@@ -327,7 +345,7 @@ function ticks(low, high, count) {
 
 function linesOf(name) {
   const s = state.result.series[name], kind = past() ? "sim" : "forecast", lines = [];
-  if (separate()) for (const m of state.result.models) lines.push([m, s[`${kind}_${m}`]]);
+  if (separate()) for (const m of state.result.models) if (s[`${kind}_${m}`]) lines.push([m, s[`${kind}_${m}`]]);
   lines.push(["actual", s.actual]);
   if (!past() && s.normal) lines.push(["normal", s.normal]);
   if (!past() && s.imf) lines.push(["imf", s.imf]);
@@ -412,7 +430,7 @@ function chart(box) {
   const years = quarter ? state.latest.quarters : past() ? r.years.slice(0, r.at.last + 1) : r.years, cut = v => v.slice(0, years.length), at0 = quarter || !past() ? 0 : r.at.start;
   const lines = quarter ? [["actual", quarter.values]] : linesOf(name).map(([n, v]) => [n, cut(v)]);
   const bands = quarter || separate() ? [] : [past() ? ["sim", cut(s.sim_low), cut(s.sim_high), at0] : ["forecast", s.low, s.high, r.at.begin]];
-  const runs = quarter || separate() || !$("show-runs").checked ? [] : Array.from({ length: SHOWN_RUNS }, (_, i) => past() ? ["sim", cut(s[`run${i + 1}`])] : ["forecast", s[`next${i + 1}`]]);
+  const runs = quarter || separate() || !$("show-runs").checked ? [] : Array.from({ length: SHOWN_RUNS }, (_, i) => past() ? ["sim", cut(s[`run${i + 1}`])] : ["forecast", s[`next${i + 1}`]]).filter(([, v]) => v);
   const W = Math.max(box.clientWidth, 200), H = box.clientHeight || 180, left = 46, right = 10, top = 14, bottom = 22;
   box.setAttribute("viewBox", `0 0 ${W} ${H}`);
   const main = [...lines.flatMap(([, v]) => v), ...runs.flatMap(([, v]) => v)].filter(v => v !== null);
@@ -487,12 +505,12 @@ function fill(table, head, rows) {
 function drawTables() {
   const r = state.result, { start: at0, last: now, begin, end } = r.at, over = end <= now;
   const cell = x => x !== null && Math.abs(x) >= 1e6 ? x.toLocaleString("en-US", { notation: "compact", minimumFractionDigits: 2, maximumFractionDigits: 2 }) : number(x, x !== null && Math.abs(x) >= 1000 ? 0 : 1);
-  const names = allGroups().flatMap(g => g[1]), many = r.models.length > 1, own = many ? r.models : [];
+  const names = GROUPS.flatMap(g => g[1]).filter(n => n in r.series), many = r.models.length > 1, own = many ? r.models : [];
   const heads = own.map(m => LINES[m][0]), result = many ? "Average" : LINES[r.models[0]][0];
   const first = n => { const t = title(n); return el("span", {}, t.label, el("small", {}, `, ${t.unit}`)); };
   const range = (low, high) => low === null ? "–" : `${cell(low)} to ${cell(high)}`;
   $("table-text").textContent = `Simulated ${r.start}–${r.last}: values in ${r.last}. ` + (many ? "✓ marks the model closest to the actual value. " : "") + `“–” means that the sources have no measured ${r.last} value.`;
-  fill($("table"), ["", `Actual ${r.start}`, `Actual ${r.last}`, ...heads, result, "80% range"], names.map(n => {
+  fill($("table"), ["", `Actual ${r.start}`, `Actual ${r.last}`, ...heads, result, "80% range"], names.filter(n => r.series[n].sim).map(n => {
     const s = r.series[n], real = s.actual[now], values = own.map(m => s[`sim_${m}`][now]);
     const misses = values.map(v => real === null || v === null ? Infinity : Math.abs(v - real)), best = Math.min(...misses);
     return [first(n), cell(s.actual[at0]), cell(real), ...values.map((v, i) => misses[i] === best && best < Infinity ? el("b", {}, `✓ ${cell(v)}`) : cell(v)), cell(s.sim[now]), range(s.sim_low[now], s.sim_high[now])];
@@ -500,7 +518,7 @@ function drawTables() {
   $("table-next-text").textContent = `Forecast from ${r.begin}${r.begin > r.last ? ", using IMF estimates" : ""}: values in ${r.end}`;
   fill($("table-next"), ["", `Start ${r.begin}`, ...heads, result, "80% range", ...(over ? [`Actual ${r.end}`] : []), ...(r.changed ? ["Average without the change"] : [])], names.map(n => {
     const s = r.series[n];
-    return [first(n), cell(s.forecast[begin]), ...own.map(m => cell(s[`forecast_${m}`][end])), cell(s.forecast[end]), range(s.low[end], s.high[end]), ...(over ? [cell(s.actual[end])] : []), ...(r.changed ? [cell(s.normal[end])] : [])];
+    return [first(n), cell(s.forecast[begin]), ...own.map(m => cell(s[`forecast_${m}`]?.[end] ?? null)), cell(s.forecast[end]), range(s.low[end], s.high[end]), ...(over ? [cell(s.actual[end])] : []), ...(r.changed ? [cell(s.normal[end])] : [])];
   }));
   const label = { actual: "Actual", sim: "Economic model" };
   $("compared-text").textContent = `Simulated ${r.start}–${r.last}, after training on ${r.train}–${r.start}. Actual growth was ${percent(r.summary.actual)} a year` + (r.summary.trend === null ? "." : `, and simply continuing past growth gives ${percent(r.summary.trend)}.`);
@@ -542,7 +560,7 @@ function drawQuarterTables() {
   $("table-next-text").textContent = `Forecast from ${r.begin}: values in ${r.end}`;
   fill($("table-next"), ["", `Start ${r.begin}`, ...heads, result, "80% range", ...(end <= last ? [`Actual ${r.end}`] : [])], names.map(n => {
     const s = r.series[n];
-    return [first(n), cell(s.forecast[begin]), ...own.map(m => cell(s[`forecast_${m}`][end])), cell(s.forecast[end]), range(s.low[end], s.high[end]), ...(end <= last ? [cell(s.actual[end])] : [])];
+    return [first(n), cell(s.forecast[begin]), ...own.map(m => cell(s[`forecast_${m}`]?.[end] ?? null)), cell(s.forecast[end]), range(s.low[end], s.high[end]), ...(end <= last ? [cell(s.actual[end])] : [])];
   }));
   $("compared-text").textContent = `Simulated from ${r.start} to ${r.sim_end}. Average distance from the actual values, over all quarters.`;
   fill($("compared"), ["", "GDP growth, points", "Inflation, points", "Results closer than “nothing changes”"], r.compared.map(c => [c.name === "average" ? "Average of these" : LINES[c.name][0], cell(c.growth_year ?? null), cell(c.inflation ?? null), `${c.closer} of ${c.cases}`]));
@@ -575,6 +593,9 @@ function drawNotes() {
   if (r.begin > r.last) notes.push(`The forecast starts from the IMF's ${r.begin} estimates for GDP, population, inflation, the current account and the exchange rate. The 80% range doesn't include doubts about them.`);
   if (Object.values(r.series).some(x => x.imf)) notes.push("The IMF outlook is shown for comparison and has no effect on the forecast, unless you start from its estimates.");
   if (r.changed) notes.push("The 80% range doesn't include doubts about the effect of a “what if” change.");
+  if (r.policy) notes.push("Short-term policy effects are the same size for every country. We tested them on past budget cuts in 31 countries and interest rate surprises in 171. The likely range also covers published studies. No reliable effect on inflation was found, so none is included; most studies find that higher rates lower it a little.");
+  if (r.policy?.untested) notes.push(`${r.name} was not among the 31 countries in the spending test, so its effect is less certain.`);
+  if (r.series.unemployment) notes.push("Unemployment is forecast to stay where it is, because that was closest to reality in past years. Only short-term policies move it.");
   if (r.summary.official_population && r.end > r.last) notes.push(`The World Bank projects a population of ${number(r.summary.official_population / 1e6, 1)} million in ${r.end}.`);
   notes.push("A single run is one possible path, with ups and downs copied from how reality departed from past simulations of other countries. Which years they fall in is random. The thick line is the models' own path and leaves such shocks out, so it is smoother than reality.");
   notes.push("In past simulations of 112 countries, reality was inside the 80% range about 80% of the time, up to 40 years ahead. Countries hit by wars or crises miss more often.");

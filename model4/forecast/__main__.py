@@ -5,11 +5,13 @@ from dataclasses import fields
 
 import pandas as pd
 
-from ..data import BY_NAME, DataError, recent
-from ..models import DEFAULT, MODELS, testing
+from ..data import BY_NAME, DataError, load_country, recent
+from ..engine.policy import SPENDING_TESTED
+from ..models import DEFAULT, MODELS, testing, with_estimates
 from . import past_errors
 from .forecast import forecast
 from .scenarios import LIMITS, PRESETS, Scenario
+from .unemployment import forecast_unemployment, policy_effects
 
 MEASURED = ("observed", "user", "calculated")
 LARGE = ("population",)
@@ -26,7 +28,7 @@ def _label(name):
     return f"{v.label}, {v.unit}" if name not in LARGE else v.label
 
 
-NO_GROWTH_EFFECT = "In this model, trade, government spending and budgets change who spends and who owes, but not growth."
+NO_GROWTH_EFFECT = "In this model, trade, government consumption that is paid for and budgets change who spends and who owes, but not growth."
 
 
 def largest_gap(f, normal):
@@ -34,6 +36,26 @@ def largest_gap(f, normal):
     gap = 100 * (f.table.gdp_real / normal.table.gdp_real - 1)
     year = int(gap.abs().idxmax())
     return year, gap[year]
+
+
+def show_policy(country, f, scenario, overrides=None, estimates=False):
+    """What the short-term policies do, year by year, with likely ranges"""
+    data = load_country(country, with_estimates(country, overrides) if estimates else overrides, until=f.start)
+    e = policy_effects(data, f.end - f.start, scenario)
+    print("\nShort-term effect of the policies, compared with no policy change. The ranges cover published studies and our own test on past policy changes:")
+    def cell(*values):
+        middle, low, high = (f"{round(x, 1) + 0.0:+.1f}" for x in values)
+        return f"{middle} ({low} to {high})"
+
+    print(pd.DataFrame({"GDP, %": [cell(r.gdp, r.gdp_low, r.gdp_high) for r in e.itertuples()],
+                        "unemployment, points": [cell(r.unemployment, r.unemployment_low, r.unemployment_high) for r in e.itertuples()]}, index=e.index + f.start).to_string())
+    jobs = forecast_unemployment(data, f.start, f.end - f.start, scenario)
+    if jobs is not None:
+        year = int((jobs.forecast - jobs.normal).abs().idxmax())
+        print(f"Unemployment: {jobs.forecast[year]:.1f}% in {year} instead of {jobs.normal[year]:.1f}%.")
+    if scenario.spending and data.code not in SPENDING_TESTED:
+        print(f"{f.name} was not among the {len(SPENDING_TESTED)} countries in the spending test, so its effect is less certain.")
+    print("No reliable effect on inflation was found, so none is included.")
 
 
 def show(f, normal, estimates=False):
@@ -105,7 +127,8 @@ def main():
     parser.add_argument("--check", action="store_true", help="show how often reality fell inside the 80%% ranges")
     changes = parser.add_argument_group("your own what-if", "changes compared with the normal forecast, such as --investment 5")
     units = {"productivity": "points of growth a year", "investment": "points of GDP", "government": "consumption, points of GDP", "budget": "balance, points of GDP",
-             "schooling": "%% faster", "trade": "%% a year faster", "world": "growth in the first two years, points", "oil": "price, %%"}
+             "schooling": "%% faster", "trade": "%% a year faster", "world": "growth in the first two years, points", "oil": "price, %%",
+             "spending": "extra government spending paid for by borrowing, points of GDP", "rate": "central bank interest rate in the first year, points"}
     for f in fields(Scenario):
         changes.add_argument(f"--{f.name}", type=float, default=0.0, metavar="X", help=f"{units[f.name]}, {LIMITS[f.name][0]} to {LIMITS[f.name][1]}")
     a = parser.parse_args()
@@ -123,6 +146,8 @@ def main():
         scenario += PRESETS[name][1]
     result = forecast(a.country, a.start, a.years, a.data, scenario, a.models, estimates=a.latest)
     show(result, forecast(a.country, a.start, a.years, a.data, models=a.models, estimates=a.latest) if scenario != Scenario() else None, a.latest)
+    if scenario.spending or scenario.rate:
+        show_policy(a.country, result, scenario, a.data, a.latest)
     if a.export:
         pd.concat([result.table, result.low.add_suffix("_low"), result.high.add_suffix("_high")], axis=1).to_csv(a.export)
         print("\nSaved", a.export)

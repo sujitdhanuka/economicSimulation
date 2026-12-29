@@ -11,6 +11,7 @@ import pandas as pd
 
 from ..data import BY_NAME, sources
 from ..data.country import _from_scale, _to_scale, income_effect
+from .policy import PASS_THROUGH
 
 SECTORS = ["agriculture", "industry", "services"]
 JOBS = ["agriculture_jobs", "industry_jobs", "services_jobs"]
@@ -145,8 +146,8 @@ class Economy:
         row.update(foreign_borrowing=np.nan, reserve_change=np.nan, foreign_asset_change=np.nan, revaluation=np.nan)
         return self._finish(row, self.gdp0)
 
-    def next_year(self, real_growth, income, gap=0.0, oil_change=0.0, given_investment=None):
-        """One year of the whole economy. real_growth is this year's output divided by last year's"""
+    def next_year(self, real_growth, income, gap=0.0, oil_change=0.0, given_investment=None, higher_rate=0.0):
+        """One year of the whole economy. real_growth is this year's output divided by last year's. higher_rate: points on top of the normal policy rate"""
         s, now = self.settings, self.now
         # prices
         self.inflation += s.inflation_speed * (s.long_run_inflation - self.inflation)
@@ -169,7 +170,7 @@ class Economy:
         # interest rates: more government debt makes borrowing dearer
         debt_ratio = opening_debt * percent
         self.real_rate = self.real_rate0 + DEBT_TO_INTEREST * (debt_ratio - self.debt_ratio0)
-        lending_rate = max(self.real_rate + inflation, 0)
+        lending_rate = max(self.real_rate + inflation + PASS_THROUGH * higher_rate, 0)
         self.government_rate += 0.15 * (max(lending_rate - 2, 0) - self.government_rate)
 
         # spending
@@ -182,7 +183,7 @@ class Economy:
             self.exports = max(self.exports * (1 + s.trade_growth) - correction, 0)
             self.imports = max(self.imports * (1 + s.trade_growth) + correction, 0)
         fixed = max(self.share["fixed_investment"] + phase * s.investment_change, 0)
-        government = max(self.share["government_consumption"] + phase * s.government_change, 0)
+        government = max(self.share["government_consumption"] + phase * s.government_change + s.extra_spending, 0)
         exports, imports = self.exports, self.imports
         if s.interest_affects_investment:
             fixed *= float(np.clip(1 - INTEREST_TO_INVESTMENT * (self.real_rate - self.real_rate0), 0.5, 1.2))
@@ -222,7 +223,7 @@ class Economy:
 
         # government budget: tightens as debt rises. Revenue and other spending each take half of the change
         interest = self.government_rate / 100 * opening_debt * percent
-        balance = self.share["government_balance"] + phase * s.budget_change + BUDGET_REACTION * (debt_ratio - self.debt_ratio0)
+        balance = self.share["government_balance"] + phase * s.budget_change - s.extra_spending + BUDGET_REACTION * (debt_ratio - self.debt_ratio0)
         change_needed = (government + interest + balance) - (now.government_consumption + self.primary0)
         revenue = self.revenue0 + change_needed / 2
         other = revenue - government - interest - balance

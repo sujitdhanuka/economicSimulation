@@ -21,7 +21,7 @@ Then open http://127.0.0.1:5004. It runs on your computer only and can't be reac
 
 The page opens with the forecast in one sentence. The rest is in tabs:
 
-- **Forecast**: the main results, with all 22 charts and a table one click away
+- **Forecast**: the main results, with all 23 charts and a table one click away
 - **What if**: changes and starting values, with their effect always in view
 - **Past accuracy**: the models learn from the training years, then simulate the years after them without looking at what happened, next to the real numbers
 - **Latest data**: the newest yearly and quarterly figures
@@ -35,7 +35,7 @@ The page opens with the forecast in one sentence. The rest is in tabs:
 - show single runs, each model, or give the simulation the actual world growth and oil price
 - open any chart in a larger window with the zoom icon in its corner
 - change the starting values of the simulation or the forecast: 15 main ones, and 24 more under Advanced
-- try a ready-made or your own "what if" change
+- try a ready-made or your own "what if" change, including government spending and the central bank's interest rate
 - see the newest yearly and quarterly figures, and the IMF's outlook next to the forecast
 - choose the year the forecast starts from: an earlier one, to compare it with what really happened, or this year with the IMF's estimates
 - switch to quarterly data, to simulate and forecast quarter by quarter
@@ -275,6 +275,7 @@ python -m model4.forecast India --from 2010                 # as it would have b
 python -m model4.forecast India --compare                   # all ready-made scenarios side by side
 python -m model4.forecast India --scenario reforms          # one scenario; repeat to combine several
 python -m model4.forecast India --investment 5 --oil 50     # your own changes (see --help)
+python -m model4.forecast India --rate 2 --spending -1      # short-term policy, with its effect year by year
 python -m model4.forecast --check                           # how often the 80% ranges were right
 ```
 
@@ -299,7 +300,34 @@ Scenarios show what the model does when one thing changes. They are not predicti
 
 - Productivity, investment and schooling change growth. World growth causes a slump that fades.
 - Dearer oil raises output only for countries with large resource income. Elsewhere it only raises prices for a while.
-- Trade, government spending and budgets change who spends and who owes, but not growth. In reality they may well affect it.
+- Trade, government consumption that is paid for and budgets change who spends and who owes, but not growth. In reality they may well affect it.
+- Extra government spending (borrowed) and the central bank's interest rate move growth and unemployment for a few years, as described next.
+
+### Short-term policy
+
+| Change | Effect on GDP at its peak | Likely range | Peak | Unemployment |
+|---|---|---|---|---|
+| Government spending +1% of GDP, borrowed | +0.9% | 0 to +1.6% | Years 1 and 2 | -0.4 points in high-income countries, -0.2 elsewhere |
+| Interest rate +1 point, back to normal over a few years | -0.8% | -1.4 to -0.25% | Year 3 | +0.4 or +0.2 points |
+
+Both effects then fade. The likely range covers published studies and our own test, so it is wide. The size is the same for every country, because adjusting it for trade, debt or income did not make it reliably better.
+
+**How it was tested.** `python -m model4.calibration.policy` looks at what followed 324 deliberate budget changes in 31 countries and interest rate surprises in 171. It estimates the effect on four fifths of the countries and predicts the rest. A policy is only included if that beats "no effect" in at least 90% of random draws of countries:
+
+| Policy | Beats "no effect" | Included |
+|---|---|---|
+| Government spending | 99% | Yes |
+| Interest rate | 98% | Yes |
+| Taxes | 4% | No |
+
+- GDP and unemployment are scored together, because one change in demand drives both in the model. Scored on GDP alone, spending (89%) and the interest rate (83%) just miss 90%.
+- Taxes did show an effect on GDP in the 17 richer countries, but not on unemployment, and not in Latin America.
+- No policy had a reliable effect on inflation, so none is included. Most studies find that higher rates lower it a little.
+- The spending test only covers richer and Latin American countries, and mostly cuts. For others, such as India, the effect is less certain. The page says so.
+- Changes are limited to 4% of GDP and 5 points, about as far as the past changes went.
+- The two datasets belong to their publishers and are not in this repository. The start of `calibration/policy.py` says where to get them.
+
+**Unemployment** has its own simple forecast: it stays where it is. That missed by least among the rules tested on 187 countries. Its 80% range held 79 to 82% of the time in countries left out. There is no simulated past for it.
 
 ### Known limits
 
@@ -307,6 +335,7 @@ Scenarios show what the model does when one thing changes. They are not predicti
 - Before 1965 there are no earlier years to learn from, so fertility and life expectancy stay the same in those simulations.
 - A few start years have a published capital stock far too small for the economy, such as Azerbaijan in 1990. Growth is then much too fast at first. The program warns about it.
 - Government debt can fall below zero for countries with lasting surpluses, such as Norway. That means the government has savings.
+- Short-term policy leaves out taxes and inflation, and treats a boom and a slump alike. Studies find that spending works better in a slump.
 - Productivity is hard to predict. Reforms, wars and crises are not in the model.
 - Investment booms like India's are only partly captured.
 - Household consumption absorbs the errors of everything else, so it is no more accurate than assuming no change.

@@ -110,6 +110,23 @@ gap = gap_fade × last year's gap + world_effect × (world growth − its averag
 oil effect = oil_effect × (income from natural resources − 5% of GDP, if positive) × change in ln(oil price)
 ```
 
+## Short-term policy
+
+Extra government spending and the policy interest rate change output on top of the gap above (`engine/policy.py`):
+
+```
+output = normal output × exp((0.9 × spending × S − 0.8 × rate × R) / 100)
+S = 1, 1, 0.6, 0.4, 0.2, 0.1, then 0          years 1, 2, 3 …
+R = 0.2, 0.7, 1, 0.8, 0.5, 0.3, 0.15, then 0
+```
+
+- **Spending** (points of GDP) raises government consumption and the deficit from the first year on, and stays.
+- **The policy rate** (points) loses 40% of the change each year. 80% of it reaches the lending rate.
+- **Unemployment** rises by 0.45 points in high-income countries, and 0.2 elsewhere, for each % that policy takes off output.
+- **Inflation** is not affected. The push is left out of the gap that moves prices, because no reliable effect was found.
+
+The sizes come from the test in `calibration/policy.py`. The timing, the fading of the rate, the 80% and the unemployment numbers follow published studies and are assumptions.
+
 ## Forecasts
 
 Forecasts use `momentum` = 0.5: half of the gap between recent growth (the mean of the last 5 and 10 years) and the model's first-year growth is added, and fades by 20% a year.
@@ -203,6 +220,8 @@ Change them with `Settings(name=value)` in Python.
 | `investment_change` | 0.0 | Points of GDP |
 | `government_change` | 0.0 | Government consumption, points of GDP |
 | `budget_change` | 0.0 | Budget balance, points of GDP. Negative = a larger deficit |
+| `extra_spending` | 0.0 | Government spending paid for by borrowing, points of GDP |
+| `rate_change` | 0.0 | Policy interest rate in the first year, points |
 
 `python -m model4.calibration --fit` tests other values. Constants without a setting are at the top of `engine/economy.py`, `engine/growth.py`, `engine/population.py` and `engine/demography.py`.
 
@@ -223,5 +242,8 @@ Change them with `Settings(name=value)` in Python.
 | Penn World Table 11.0, Feenstra, Inklaar and Timmer (CC BY 4.0), doi:10.34894/FABVLR | Capital, productivity, employment, skills, labour share, depreciation |
 | Our World in Data | Oil price |
 | IMF, World Economic Outlook and quarterly statistics | Shown for comparison. This year's estimates only when a forecast starts from them |
+| Adler, Allen, Ganelli and Leigh (2024), IMF Working Paper 24/210 | Testing the spending and tax effects. Not included here |
+| Choi, Willems and Yoo (2024), Journal of Monetary Economics | Testing the interest rate effect. Not included here |
+| Studies on [interest rates](https://arxiv.org/html/2509.19591v1), [spending](https://www.nber.org/papers/w16479) and [unemployment](https://www.nber.org/papers/w18668) | Ranges, timing and the link to unemployment |
 
 Every variable, its source code and how gaps are filled are listed in `data/variables.py`. Published values that can't be right are left out. Most come from mixing old and new currencies after a reform (limits in `POSSIBLE`, `data/sources.py`).

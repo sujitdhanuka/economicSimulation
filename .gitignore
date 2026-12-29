@@ -6,3 +6,6 @@ __pycache__/
 
 # rebuilt automatically when needed
 model4/data/cache/trained/
+
+# published by others: see model4/calibration/policy.py
+model4/data/cache/evidence/

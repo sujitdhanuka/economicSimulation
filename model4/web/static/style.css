@@ -40,6 +40,8 @@ button.plain { background: none; color: var(--ink); border-color: var(--axis); }
 #error { margin: 12px 20px 0; padding: 10px 14px; border: 1px solid var(--bad); border-radius: 8px; color: var(--bad); background: var(--surface); white-space: pre-line; }
 .layout { display: grid; grid-template-columns: minmax(0, 1fr); gap: 16px; padding: 16px 20px 40px; align-items: start; }
 .card { background: var(--surface); border: 1px solid var(--border); border-radius: 10px; padding: 14px; margin-bottom: 16px; min-width: 0; }
+#changes h3 { margin: 16px 0 2px; }
+#changes h3 + p { margin: 0 0 4px; font-size: 12px; }
 .field { display: grid; grid-template-columns: minmax(0, 1fr) 104px; gap: 2px 8px; align-items: center; padding: 4px 0; }
 .field input { width: 100%; text-align: right; }
 .field small { color: var(--ink-2); display: block; font-size: 12px; }
