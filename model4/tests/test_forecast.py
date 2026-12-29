@@ -68,7 +68,7 @@ def test_scenarios_push_the_right_way(india):
     def end(**change):
         return forecast("India", scenario=Scenario(**change)).economic.loc[india.end]
     normal = india.economic.loc[india.end]
-    assert end(productivity=1).gdp_real / normal.gdp_real == pytest.approx(1.09, abs=0.03)
+    assert end(productivity=1).gdp_real / normal.gdp_real == pytest.approx(1.12, abs=0.03)
     more = end(investment=5)
     assert more.gdp_real > normal.gdp_real and more.fixed_investment - normal.fixed_investment == pytest.approx(5, abs=0.01)
     assert end(schooling=50).skills > normal.skills

@@ -33,6 +33,8 @@ OTHER_NAMES = {"south korea": "KOR", "north korea": "PRK", "russia": "RUS", "ira
                "ivory coast": "CIV", "yemen": "YEM", "slovakia": "SVK", "kyrgyzstan": "KGZ", "czech republic": "CZE", "dr congo": "COD"}
 
 
+RISK_CODES = (("DT.TDS.DECT.EX.ZS", 2, "debt_service"), ("GOV_WGI_CC.EST", 3, "control_of_corruption"))
+
 # Changes when the variable list changes, so that saved countries are downloaded again
 CODES = hashlib.md5(",".join(v.code for v in VARIABLES).encode()).hexdigest()[:8]
 
@@ -117,6 +119,34 @@ def countries(refresh=False):
         table = pd.DataFrame(rows, columns=columns)
         _save(path, table.to_csv(index=False).encode())
     return table
+
+
+def risk_figures(refresh=False):
+    """Payments on foreign debt (% of exports) and control of corruption, by country and year. Kept apart from the other figures, because no
+    forecast needs them"""
+    path, columns = CACHE / "risk.csv", ["country", "year", "debt_service", "control_of_corruption"]
+    table = None if refresh else _read(path, columns)
+    if table is None:
+        rows = [_world_bank("all", [code], source, f"{FIRST_YEAR}:{date.today().year}").assign(name=name) for code, source, name in RISK_CODES]
+        wide = pd.concat(rows).pivot_table(index=["country", "year"], columns="name", values="value").reindex(columns=columns[2:]).reset_index()
+        table = wide[wide.country.isin(countries().code)].round(3)
+        _save(path, table.to_csv(index=False).encode())
+    return table
+
+
+@lru_cache(maxsize=512)
+def risk_figure(code, name, year, oldest=3):
+    """The newest value up to this year, not more than a few years old. NaN if there is none"""
+    table = _risk_table()
+    if code not in table.index.get_level_values(0):
+        return float("nan")
+    known = table.loc[code][name].loc[year - oldest:year].dropna()
+    return float(known.iloc[-1]) if len(known) else float("nan")
+
+
+@lru_cache(maxsize=1)
+def _risk_table():
+    return risk_figures().set_index(["country", "year"]).sort_index()
 
 
 def find_country(text):

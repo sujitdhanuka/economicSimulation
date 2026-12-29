@@ -1,0 +1,37 @@
+{
+ "countries": 36,
+ "cases": 182,
+ "results": {
+  "gdp": {
+   "abm": 2.904,
+   "model4": 2.496,
+   "same": 2.656
+  },
+  "inflation": {
+   "abm": 72.012,
+   "model4": 62.16,
+   "same": 74.773
+  },
+  "unemployment": {
+   "abm": 2.675,
+   "model4": 1.243,
+   "same": 1.243
+  }
+ },
+ "tests": {
+  "GDP and inflation": {
+   "weight": 0.15,
+   "training": 0.998,
+   "final": 0.994,
+   "better": 0.871,
+   "passed": false
+  },
+  "Unemployment": {
+   "weight": 0.15,
+   "training": 1.053,
+   "final": 1.063,
+   "better": 0.017,
+   "passed": false
+  }
+ }
+}

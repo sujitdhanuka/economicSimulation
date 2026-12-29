@@ -1,5 +1,5 @@
 """Simulates a country with one or more models, many times, after learning from the training years."""
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from functools import lru_cache
 
 import numpy as np
@@ -9,7 +9,7 @@ from ..data import DataError, load_country, recent
 from ..data.country import read_overrides
 from ..engine.growth import simulate
 from ..forecast.past_errors import FORECAST, from_scale, to_scale, usual_swing
-from ..forecast.scenarios import Scenario, apply, outside_path
+from ..forecast.scenarios import DOUBT, Scenario, apply, outside_path, varied
 from . import learned
 from .panel import NAMES, history, load_panel
 from .runs import PastErrors, wider
@@ -24,6 +24,7 @@ DEFAULT = ("economic", "boosted")
 SHORTEST_TRAINING = 10
 RUNS = (20, 5000)
 EXAMPLES = 5
+DRAWS = 24  # effect sizes tried for a scenario. Each is used for as many of the runs
 GDP, HEAD, PEOPLE = learned.GDP, learned.HEAD, learned.PEOPLE
 SECTORS = ["agriculture", "industry", "services"]
 SPENDING = [NAMES.index(n) for n in ("household_consumption", "fixed_investment", "government_consumption", "exports", "imports")]
@@ -42,6 +43,7 @@ class Simulation:
     runs: np.ndarray  # the first few runs: run x year x result
     count: int
     economic: pd.DataFrame = field(repr=False, default=None)  # the complete economic model, with its accounts
+    chances: dict = field(default_factory=dict)  # in how many of the runs something happens, %
 
     def growth(self, table=None):
         """Average GDP growth, % per year"""
@@ -104,11 +106,12 @@ def _table(scaled, years, total):
     return table.assign(**{n: table[n] * total / table[SECTORS].sum(axis=1) for n in SECTORS})
 
 
-def simulate_models(known, start, end, models=DEFAULT, runs=500, first=learned.FIRST, settings=FORECAST, outside=None, plain=None, seed=0, carry=False):
+def simulate_models(known, start, end, models=DEFAULT, runs=500, first=learned.FIRST, settings=FORECAST, outside=None, plain=None, seed=0, carry=False, others_sizes=()):
     """Simulate from start to end.
 
     known: a CountryData with nothing later than the start. first: the first training year of the learned models.
     settings, outside: changes for the economic model. plain: the CountryData without values changed by the user, if any.
+    others_sizes: (settings, outside) with other possible sizes of the changes. The runs are spread over them, the middle stays.
     carry: the start year is only partly known, so the learned models see last year's values for the rest.
     The learned models don't know about changed values, scenarios or the world economy. They get the effect that the economic model finds.
     """
@@ -142,15 +145,26 @@ def simulate_models(known, start, end, models=DEFAULT, runs=500, first=learned.F
     noise = _errors(tuple(models), known.code).sample(runs, end - start, swing, seed)
     noise *= wider(models, first, start, end - start)
     noise[:, :, HEAD] = noise[:, :, GDP] - noise[:, :, PEOPLE]  # so that each run is consistent
+    chances = {}
+    if others_sizes:
+        central_economic = _scaled(economic)
+        shifts = np.stack([_scaled(simulate(known, start, end, s, outside=o)) for s, o in others_sizes]) - central_economic
+        noise += shifts[np.arange(runs) % len(shifts), 1:]
+        effects = shifts[:, -1, GDP] + central_economic[-1, GDP] - _scaled(simulate(known, start, end, FORECAST))[-1, GDP]
+        chances["change_lowers"] = 100 * float((effects < -1e-6).mean())
+        chances["change_low"], chances["change_high"] = (100 * float(np.expm1(x)) for x in np.quantile(effects, [0.1, 0.9]))
     paths = np.concatenate([np.repeat(_levels(middle[:1])[None], runs, axis=0), _levels(middle[1:] + noise)], axis=1)
     low, high = np.quantile(paths, [0.1, 0.9], axis=0)
+    gdp = paths[:, :, GDP]
+    if np.isfinite(gdp).all():
+        chances |= {"smaller": 100 * float((gdp[:, -1] < gdp[:, 0]).mean()), "shrinks": 100 * float((np.diff(gdp, axis=1) < 0).any(axis=1).mean())}
     # the start is known, and results without any past errors have no range
     unknown = ~np.isfinite(low) | (high - low <= 0)
     low[unknown], high[unknown] = np.nan, np.nan
     examples = _levels(add_up(_scaled_levels(paths[:EXAMPLES])))
     alone = {m: _table(central[m], years, total) for m in models}
     table = alone[models[0]] if len(models) == 1 else _table(middle, years, total)
-    return Simulation(start, end, table, pd.DataFrame(low, years, NAMES), pd.DataFrame(high, years, NAMES), alone, examples, runs, economic)
+    return Simulation(start, end, table, pd.DataFrame(low, years, NAMES), pd.DataFrame(high, years, NAMES), alone, examples, runs, economic, chances)
 
 
 def simulate_past(country, first, start, end=None, models=DEFAULT, runs=500, overrides=None, guided=False, seed=0):
@@ -174,11 +188,14 @@ def with_estimates(country, overrides=None):
     return pd.concat([table, own]).drop_duplicates(["year", "variable"], keep="last")
 
 
-def simulate_future(country, years=10, models=DEFAULT, runs=500, overrides=None, scenario=Scenario(), seed=0, start=None, estimates=False):
+def simulate_future(country, years=10, models=DEFAULT, runs=500, overrides=None, scenario=Scenario(), seed=0, start=None, estimates=False, doubt=DOUBT):
     """The standard forecast: learn from all years, then simulate the coming ones.
 
-    start: forecast from an earlier year, knowing nothing later. estimates: start from the IMF's estimates for this year instead of the last measured year"""
-    scenario.check()
+    start: forecast from an earlier year, knowing nothing later. estimates: start from the IMF's estimates for this year instead of the last measured year.
+    doubt: how unsure the size of assumed changes is. 0.5 = 80% sure that it is within 50% of what was entered"""
+    if not 0 <= doubt <= 1:
+        raise DataError("The doubt about a change must be from 0 to 100%")
+    scenario = scenario.used().check()
     if estimates and start is not None:
         raise DataError("A forecast starts either from an earlier year or from this year's estimates")
     base = with_estimates(country) if estimates else None  # values that everyone gets, so they are not a change by the user
@@ -186,6 +203,7 @@ def simulate_future(country, years=10, models=DEFAULT, runs=500, overrides=None,
     known = load_country(country, values, until=start)
     start = known.last_data_year if start is None else start
     known.starting_point(start)
+    scenario.check(start, start + years)
     plain = None
     if overrides is not None and known.code:  # the learned models see the published history, unless there is none
         try:
@@ -193,4 +211,5 @@ def simulate_future(country, years=10, models=DEFAULT, runs=500, overrides=None,
             plain.starting_point(start)
         except DataError:
             plain = None
-    return simulate_models(known, start, start + years, models, runs, learned.FIRST, apply(scenario, FORECAST), outside_path(scenario, known, start, years), plain, seed, estimates)
+    sizes = [(replace(apply(s, FORECAST), strength=strength), outside_path(s, known, start, years)) for s, strength in varied(scenario, DRAWS, doubt)] if scenario != Scenario() else ()
+    return simulate_models(known, start, start + years, models, runs, learned.FIRST, apply(scenario, FORECAST), outside_path(scenario, known, start, years), plain, seed, estimates, sizes)

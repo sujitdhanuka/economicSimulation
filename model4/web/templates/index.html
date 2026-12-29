@@ -39,6 +39,7 @@
   <button type="button" role="tab" id="tab-accuracy" aria-controls="results">Past accuracy</button>
   <button type="button" role="tab" id="tab-latest" aria-controls="results" class="yearly">Latest data</button>
   <button type="button" role="tab" id="tab-details" aria-controls="results">Details</button>
+  <a href="{{ url_for('play_page') }}">Play</a>
 </nav>
 <p id="error" role="alert" hidden></p>
 <div id="effect" data-views="whatif" aria-live="polite"><p id="effect-text"></p><button type="button" id="update" hidden>Update</button></div>
@@ -51,6 +52,8 @@
       <label class="stack">Ready-made <select id="preset"><option value="">None</option></select></label>
       <p id="preset-text" class="muted"></p>
       <div id="changes"></div>
+      <label class="stack">How sure are you of these sizes? <select id="doubt"><option value="0">Exactly as entered</option><option value="0.25">Within a quarter</option><option value="0.5" selected>Within half</option><option value="1">Very unsure: up to double</option></select></label>
+      <p class="muted">The runs then use larger and smaller effects too. Tested effects use their likely range instead.</p>
     </section>
     <section class="card">
       <h2 id="inputs-title">Starting values</h2>

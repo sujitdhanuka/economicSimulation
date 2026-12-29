@@ -1,0 +1,38 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Beat the model</title>
+<link rel="icon" href="data:,">
+<link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}">
+</head>
+<body>
+<header><h1>Beat the model</h1><a href="{{ url_for('home') }}">Back to the simulator</a></header>
+<p id="error" role="alert" hidden></p>
+<main class="play">
+  <p>This is the past of a real country. How fast did its economy grow in the ten years that followed? The model made its forecast without knowing them either.</p>
+  <section class="card">
+    <h2 id="title">Loading…</h2>
+    <p class="muted">Size of the economy after inflation, 100 = the last year shown</p>
+    <svg id="chart" role="img" aria-labelledby="title"></svg>
+    <div id="legend" class="legend"></div>
+    <div id="asking">
+      <label for="guess">Your guess: <b id="guess-text"></b></label>
+      <input id="guess" type="range" min="-8" max="14" step="0.1">
+      <p class="muted" id="hint"></p>
+      <button type="button" id="answer">Show what happened</button>
+    </div>
+    <div id="told" aria-live="polite" hidden><p id="outcome"></p><button type="button" id="next">Next country</button></div>
+  </section>
+  <section class="card"><h2>Clues</h2><dl id="clues"></dl></section>
+  <section class="card">
+    <h2>Your score</h2>
+    <p id="score"></p>
+    <p class="muted">A perfect guess is worth 100 points. Each point of growth a year that you are off costs 25. The score stays in this browser.</p>
+    <button type="button" id="again" class="plain">Start from zero</button>
+  </section>
+</main>
+<script src="{{ url_for('static', filename='play.js') }}"></script>
+</body>
+</html>

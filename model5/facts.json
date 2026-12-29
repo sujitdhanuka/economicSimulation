@@ -1,0 +1,102 @@
+[
+ {
+  "name": "swings",
+  "text": "Ups and downs: standard deviation of yearly GDP growth, points",
+  "middle": 1.484,
+  "low": 1.182,
+  "high": 1.881,
+  "least": 1.0,
+  "most": 4.0,
+  "passed": true
+ },
+ {
+  "name": "slumps",
+  "text": "Years in which GDP falls, %",
+  "middle": 12.5,
+  "low": 4.167,
+  "high": 20.833,
+  "least": 3,
+  "most": 25,
+  "passed": true
+ },
+ {
+  "name": "lasting",
+  "text": "GDP keeps its distance from the trend: correlation of the gap with last year's",
+  "middle": 0.451,
+  "low": 0.202,
+  "high": 0.603,
+  "least": 0.2,
+  "most": 0.9,
+  "passed": true
+ },
+ {
+  "name": "okun",
+  "text": "More jobs when output grows: correlation of growth and the change in unemployment",
+  "middle": -0.953,
+  "low": -0.97,
+  "high": -0.909,
+  "least": -1.0,
+  "most": -0.4,
+  "passed": true
+ },
+ {
+  "name": "phillips",
+  "text": "Prices rise faster when few are out of work: correlation of unemployment and inflation",
+  "middle": -0.364,
+  "low": -0.516,
+  "high": -0.204,
+  "least": -1.0,
+  "most": -0.2,
+  "passed": true
+ },
+ {
+  "name": "beveridge",
+  "text": "Fewer open jobs when many are out of work: correlation",
+  "middle": -0.545,
+  "low": -0.67,
+  "high": -0.301,
+  "least": -1.0,
+  "most": -0.2,
+  "passed": true
+ },
+ {
+  "name": "investment",
+  "text": "Investment swings more than output: ratio",
+  "middle": 4.467,
+  "low": 3.528,
+  "high": 5.659,
+  "least": 1.5,
+  "most": 6.0,
+  "passed": true
+ },
+ {
+  "name": "sizes",
+  "text": "A few large firms: part of all workers in the largest tenth of firms, %",
+  "middle": 27.006,
+  "low": 24.901,
+  "high": 30.038,
+  "least": 25,
+  "most": 70,
+  "passed": true
+ },
+ {
+  "name": "inequality",
+  "text": "Unequal savings: Gini coefficient",
+  "middle": 55.09,
+  "low": 53.285,
+  "high": 56.903,
+  "least": 45,
+  "most": 85,
+  "passed": true
+ },
+ {
+  "name": "failures",
+  "text": "Firms that go bankrupt, % a year",
+  "middle": 3.04,
+  "low": 2.396,
+  "high": 3.76,
+  "least": 1,
+  "most": 12,
+  "passed": true
+ }
+]

@@ -36,6 +36,7 @@ skills index = e^(0.134 × years up to 4 + 0.101 × years 5 to 8 + 0.068 × year
 
 These are the returns to schooling used by the Penn World Table. Each new generation gets a little more schooling than the last. The pace is a mix of the country's own pace
 over 10 years and the typical country's (`own_schooling_weight`). Average schooling rises as better-educated young people replace those who retire.
+A changed pace also counts for people who are already adults, in the years in which the change is on.
 
 ### Workers
 
@@ -121,15 +122,39 @@ R = 0.2, 0.7, 1, 0.8, 0.5, 0.3, 0.15, then 0
 ```
 
 - **Spending** (points of GDP) raises government consumption and the deficit from the first year on, and stays.
+- **Start and end**: every change can be limited to certain years. Changes in % of GDP are phased in and out over five years, except spending, which starts and stops at once. Ending extra spending works like a cut.
 - **The policy rate** (points) loses 40% of the change each year. 80% of it reaches the lending rate.
 - **Unemployment** rises by 0.45 points in high-income countries, and 0.2 elsewhere, for each % that policy takes off output.
 - **Inflation** is not affected. The push is left out of the gap that moves prices, because no reliable effect was found.
 
 The sizes come from the test in `calibration/policy.py`. The timing, the fading of the rate, the 80% and the unemployment numbers follow published studies and are assumptions.
 
+## Events
+
+`engine/events.py` and `engine/debt.py`. A default and sanctions change output like short-term policy (`engine/policy.py`), and unemployment with it:
+
+```
+default    GDP % = −5.2 × (0.4, 0.7, 0.9, 1, 1, 0.9, 0.7, 0.5, 0.35, 0.25, 0.15, 0.1, then 0)
+sanctions  GDP % = −2.8 × strength × (0.5, then 1 while they last and for three years, then 0.75, 0.5, 0.25, 0)
+```
+
+- **Default**: the chosen part of the government's foreign debt is cancelled. Investment falls by up to 2.7 points of GDP with the same timing. The output lost through the smaller capital stock is part of the 5.2%, so it isn't counted twice.
+  For four years foreigners lend nothing new, so imports fall until the current account balances.
+- **Risk of default** within three years = 1 / (1 + e^−z), with z = −4.49 + 1.06 × ln(debt payments, % of exports) − 0.71 × ln(reserves, months of imports) − 0.08 × (GDP growth, % a year over three years).
+  Low is below 5%, high from 12%. Fitted on 103 countries since 1975. It is only shown and never lowers the normal forecast.
+- **Nervous lenders** (`loan_cost`): 25% of the foreign debt takes on the higher rate each year. The extra charge grows with debt payments, up to three times, and new loans stop above a risk of 30%.
+- **Corruption** (`leak`): a quarter of investment is counted as public. The lost part is still spent, but doesn't become capital.
+- **Infrastructure**: a quarter of the capital stock. A sale pays for government debt. After that 8% of its value goes abroad each year as profit. A 30-year lease brings 90% of the price. A seizure cancels foreign debt of the same value.
+- **Sanctions** also cut trade by 10% and foreign investment by half, and freeze 20% of reserves, times their strength.
+- **Trade agreement**: exports and imports rise in equal steps over ten years.
+- **Dumping**: imports replace part of a sector's output. Half of the loss is made up for in the rest of the economy. Prices fall once by 0.2 points per point of GDP.
+- **Energy**: a shortage builds up over ten years. Energy is 8% of costs and hard to replace (elasticity 0.3), so losses grow faster than the shortage. Saving energy each year makes up for part of it, but not for more than the shortage.
+- **Resources**: the lost part of the income from natural resources comes off output and exports, over ten years.
+
 ## Forecasts
 
 Forecasts use `momentum` = 0.5: half of the gap between recent growth (the mean of the last 5 and 10 years) and the model's first-year growth is added, and fades by 20% a year.
+A scenario comes on top of this: what it adds to the first year's growth is left out of that gap.
 
 The standard forecast is the average of this model and the boosted trees described below.
 
@@ -222,14 +247,19 @@ Change them with `Settings(name=value)` in Python.
 | `budget_change` | 0.0 | Budget balance, points of GDP. Negative = a larger deficit |
 | `extra_spending` | 0.0 | Government spending paid for by borrowing, points of GDP |
 | `rate_change` | 0.0 | Policy interest rate in the first year, points |
+| `extra_trade` | 0.0 | Extra yearly growth of exports and imports as a share of GDP |
+| `events` | () | Names and sizes of the events above |
+| `timing` | () | Name, first year and last year of each change that is not on all the time |
+| `strength` | () | How much larger the effect of a policy is than usual, by name. Used to draw effect sizes at random |
 
-`python -m model4.calibration --fit` tests other values. Constants without a setting are at the top of `engine/economy.py`, `engine/growth.py`, `engine/population.py` and `engine/demography.py`.
+`python -m model4.calibration --fit` tests other values. Constants without a setting are at the top of `engine/events.py`, `engine/economy.py`, `engine/growth.py`, `engine/population.py` and `engine/demography.py`.
 
 ## What was estimated and what was assumed
 
 - **Fitted for each start year**, on earlier data only: productivity, fertility and life expectancy.
 - **Chosen by testing** on countries kept apart from the final test: the speeds, `trade_growth`, `finance_growth`, `productivity_weight` and `momentum`. The settings switched off by default were tested too and didn't help.
 - **From cross-country data for 2000–2010**: typical levels, and how sectors, jobs, credit and money differ with income. A simulation from 1975 therefore knows a little about the future.
+- **Tested on past cases**: the effects of spending, interest rates and defaults. The sizes of all other events are assumptions.
 - **Assumed**, not tested one by one: the reactions of budgets, interest rates, exchange rates and reserves, who holds government debt, and long-run US inflation.
 
 ## Data
@@ -240,10 +270,13 @@ Change them with `Settings(name=value)` in Python.
 | World Bank, population projections (CC BY 4.0) | Shown next to forecasts, not used by them |
 | Barro-Lee, through the World Bank | Years of schooling, for information |
 | Penn World Table 11.0, Feenstra, Inklaar and Timmer (CC BY 4.0), doi:10.34894/FABVLR | Capital, productivity, employment, skills, labour share, depreciation |
+| World Bank, International Debt Statistics (CC BY 4.0) | Payments on foreign debt, for the risk of default (`risk.csv`) |
 | Our World in Data | Oil price |
 | IMF, World Economic Outlook and quarterly statistics | Shown for comparison. This year's estimates only when a forecast starts from them |
 | Adler, Allen, Ganelli and Leigh (2024), IMF Working Paper 24/210 | Testing the spending and tax effects. Not included here |
 | Choi, Willems and Yoo (2024), Journal of Monetary Economics | Testing the interest rate effect. Not included here |
+| Bank of Canada and Bank of England, [Sovereign Default Database](https://www.bankofcanada.ca/2023/07/technical-report-124/) (2026) | Testing the effects and warning signs of a default. Not included here |
+| World Bank, [Content of Deep Trade Agreements](https://datacatalog.worldbank.org/search/dataset/0039575) | Testing the effects of trade agreements. Not included here |
 | Studies on [interest rates](https://arxiv.org/html/2509.19591v1), [spending](https://www.nber.org/papers/w16479) and [unemployment](https://www.nber.org/papers/w18668) | Ranges, timing and the link to unemployment |
 
 Every variable, its source code and how gaps are filled are listed in `data/variables.py`. Published values that can't be right are left out. Most come from mixing old and new currencies after a reform (limits in `POSSIBLE`, `data/sources.py`).

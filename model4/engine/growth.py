@@ -11,7 +11,8 @@ import pandas as pd
 from ..data import DataError
 from .demography import fit_demography
 from .economy import JOBS, SECTORS, Economy
-from .policy import demand, policy_rate
+from .events import DEFAULT_INVESTMENT, INFRASTRUCTURE, PUBLIC_INVESTMENT, Plan, output_effect
+from .policy import DEFAULT, demand, policy_rate, response
 from .population import Population
 from .productivity import fit_rule, schooling_from_skills, skills_index, world_schooling_pace
 
@@ -53,7 +54,11 @@ class Settings:
     budget_change: float = 0.0  # budget balance, points of GDP. Negative = a larger deficit
     # Short-term policy, from the first year on. See policy.py
     extra_spending: float = 0.0  # government spending paid for by borrowing, points of GDP. It stays
+    extra_trade: float = 0.0  # growth of exports and imports relative to GDP, on top of trade_growth. 0.01 = 1% a year
     rate_change: float = 0.0  # policy interest rate, points. It returns to normal over a few years
+    events: tuple = ()  # (name, size) of each event, see events.py
+    timing: tuple = ()  # (name, first year, last year) of the changes above, by their name in a scenario. Without it, a change lasts from the first year on
+    strength: tuple = ()  # (name, how much larger the effect of a policy is than usual). Used to draw effect sizes at random
 
 
 def _recent_growth(v, start):
@@ -122,8 +127,12 @@ def simulate(data, start, end, settings=Settings(), given=None, outside=None):
     earlier = v.human_capital.get(start - HISTORY, np.nan)
     world_pace = world_schooling_pace(start)
     own_pace = (schooling - float(schooling_from_skills(earlier))) / HISTORY if pd.notna(earlier) else world_pace
-    pace = float(np.clip(settings.own_schooling_weight * own_pace + (1 - settings.own_schooling_weight) * world_pace, 0, 0.2)) * settings.schooling_boost
-    people = Population(now.population, now.share_under_15, now.share_working_age, now.share_over_64, now.life_expectancy, now.fertility, now.birth_rate, schooling, pace)
+    usual_pace = float(np.clip(settings.own_schooling_weight * own_pace + (1 - settings.own_schooling_weight) * world_pace, 0, 0.2))
+    pace = usual_pace * settings.schooling_boost
+    plan = Plan((("spending", settings.extra_spending), ("rate", settings.rate_change), *settings.events), settings.timing, start, end - start, settings.strength)
+    people, taught = (Population(now.population, now.share_under_15, now.share_working_age, now.share_over_64, now.life_expectancy, now.fertility, now.birth_rate, schooling, p)
+                      for p in (usual_pace, pace))  # taught: the same people if schooling rose at the changed pace
+    more_schooling = 0.0  # extra years of schooling from the years in which the change is on
 
     invested = data.usual_level("fixed_investment", start) / 100
     efficiency = _investment_efficiency(v, start)
@@ -136,52 +145,80 @@ def simulate(data, start, end, settings=Settings(), given=None, outside=None):
     trend = float(np.clip(np.log(past.iloc[-1] / past.iloc[0]) / (len(past) - 1), -0.05, 0.05)) if len(past) > 5 else 0.0
 
     capital, workers, skills = float(now.capital_stock), float(now.employment), skills_now
+    usual_skills = skills  # without a change to schooling
     productivity = now.gdp_ppp / (capital ** share * (skills * workers) ** (1 - share))
     gap = -np.log(now.productivity_vs_us)
     income_factor = now.gdp_per_head / (now.gdp_ppp / now.population)
-    economy = Economy(data, start, settings, invested * 100)
+    economy = Economy(data, start, settings, invested * 100, plan)
     gap_now, last_output, details = 0.0, None, None
-    pushed = np.concatenate([[0.0], demand(settings.extra_spending, settings.rate_change, end - start)]) / 100  # by policy, on top of the gap
-    higher_rate = np.concatenate([[0.0], policy_rate(settings.rate_change, end - start)])
+    # by policy and events, on top of the gap
+    pushed = (np.concatenate([[0.0], demand(plan)]) + output_effect(plan, now.industry, now.agriculture, now.resource_rents)) / 100
+    higher_rate = np.concatenate([[0.0], policy_rate(plan)])
+    leak = PUBLIC_INVESTMENT * plan.size("leak") / 100 * plan.ramp("leak")  # part of investment that never becomes capital
+    faster, better_schools = plan.on("productivity"), plan.on("schooling")
+    if plan.size("default"):
+        since = np.arange(1, end - start + 1) >= int(np.argmax(plan.on("default")[1:])) + 1
+        less_investment = np.concatenate([[0.0], DEFAULT_INVESTMENT * response(DEFAULT, since)])
+    else:
+        less_investment = np.zeros(end - start + 1)
+    missing_capital = 0.0  # not built because of the default. Its effect on output is part of the tested loss, so it isn't counted twice
     recent_growth, carried = _recent_growth(v, start) if settings.momentum else None, 0.0
     rows = []
     for year in range(start, end + 1):
         if given is not None:
             invested, workers, skills = (float(x) for x in given.loc[year, ["investment_share", "workers", "skills"]])
+            usual_skills = skills
         push, oil = _outside_effect(outside, year, now.resource_rents, settings) if year > start else (0.0, 0.0)
         gap_now = float(np.clip(settings.gap_fade * gap_now + push, -0.15, 0.15))
-        output = productivity * capital ** share * (skills * workers) ** (1 - share) * np.exp(gap_now + pushed[year - start])
+        this_push = pushed[year - start]
+        if missing_capital:
+            this_push += share * np.log1p(missing_capital / capital)
+        if economy.sold and plan.size("management"):  # infrastructure that is run better or worse than before
+            this_push += share * INFRASTRUCTURE * economy.sold * plan.size("management") / 100
+        output = productivity * capital ** share * (skills * workers) ** (1 - share) * np.exp(gap_now + this_push)
         if year == start + 1 and recent_growth is not None:
-            difference = recent_growth - (np.log(output / last_output) - gap_now - pushed[1])
+            # a change comes on top of recent growth, so it isn't part of what the model gets wrong
+            added = settings.extra_productivity / 100 * faster[1] + (1 - share) * np.log(skills / usual_skills)
+            difference = recent_growth - (np.log(output / last_output) - gap_now - this_push - added)
             carried = settings.momentum * float(np.clip(difference, -MOST_MOMENTUM, MOST_MOMENTUM))
             productivity *= np.exp(carried)
             output *= np.exp(carried)
         income = income_factor * output / people.total
         fixed = invested * 100 if given is not None else None
-        previous = details
-        details = economy.first_year(fixed) if year == start else economy.next_year(output / last_output, income, gap_now, oil, fixed, higher_rate[year - start])
+        previous, economy.capital_ratio = details, capital / output
+        details = economy.first_year(fixed) if year == start else economy.next_year(output / last_output, income, gap_now, oil, fixed, higher_rate[year - start], less_investment[year - start])
         invested, last_output = economy.fixed / 100, output
         rows.append(dict(year=year, output=output, gdp_real=now.gdp_real * output / now.gdp_ppp, gdp_per_head=income, capital=capital, workers=workers, skills=skills,
                          productivity=productivity, investment_share=economy.fixed, population=people.total, working_age_share=people.working_age / people.total * 100,
-                         fertility=fertility, life_expectancy=life, schooling=people.schooling, output_gap=gap_now * 100, **details))
+                         fertility=fertility, life_expectancy=life, schooling=people.schooling + more_schooling, output_gap=gap_now * 100, investment_lost=100 * leak[year - start] * invested, **details))
 
         # move to next year
-        capital = capital * (1 - now.depreciation) + efficiency * invested * output
+        if less_investment[year - start]:
+            missing_capital = missing_capital * (1 - now.depreciation) - efficiency * less_investment[year - start] / 100 * output
+        elif missing_capital:
+            missing_capital *= 1 - now.depreciation
+        capital = capital * (1 - now.depreciation) + efficiency * invested * (1 - leak[year - start]) * output
         growth = rule.growth(gap, skills, settings.productivity_weight) + settings.own_trend_weight * trend * TREND_FADE ** (year - start)
-        growth += settings.extra_productivity / 100
+        after = min(year - start + 1, end - start)  # changes in this year show up in the next
+        growth += settings.extra_productivity / 100 * faster[after]
         if year > start:
             growth += carried * settings.momentum_fade ** (year - start)
         if settings.sector_gain and previous is not None:
             growth += settings.sector_gain * _sector_gain(details, previous)
         productivity *= np.exp(growth)
         gap += rule.us_growth - growth
+        before = taught.schooling - people.schooling
         people.step(fertility, life, migration)
+        if pace != usual_pace:
+            taught.step(fertility, life, migration)
+            more_schooling += (taught.schooling - people.schooling - before) * better_schools[after]
         fertility, life = demography.next(fertility, life, income)
         migration *= settings.migration_fade
         job_rate += settings.job_growth * job_rate * max(1 - job_rate / MOST_JOBS, 0)
         workers = job_rate * people.working_age / 1e6
         # keep the measured starting level of skills and let schooling move it
-        skills = skills_now * float(skills_index(people.schooling) / skills_index(schooling))
+        usual_skills = skills_now * float(skills_index(people.schooling) / skills_index(schooling))
+        skills = skills_now * float(skills_index(people.schooling + more_schooling) / skills_index(schooling))
     table = pd.DataFrame(rows).set_index("year")
     table.attrs["capital_share"] = share
     return table

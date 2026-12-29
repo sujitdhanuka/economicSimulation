@@ -1,16 +1,16 @@
 """Forecast a country's economy up to ten years ahead:  python -m model4.forecast India"""
 import argparse
 import sys
-from dataclasses import fields
 
 import pandas as pd
 
 from ..data import BY_NAME, DataError, load_country, recent
-from ..engine.policy import SPENDING_TESTED
+from ..engine.debt import level
+from ..engine.policy import EFFECTS, SPENDING_TESTED
 from ..models import DEFAULT, MODELS, testing, with_estimates
 from . import past_errors
 from .forecast import forecast
-from .scenarios import LIMITS, PRESETS, Scenario
+from .scenarios import LIMITS, NAMES, PRESETS, TESTED, Scenario, preset
 from .unemployment import forecast_unemployment, policy_effects
 
 MEASURED = ("observed", "user", "calculated")
@@ -28,7 +28,7 @@ def _label(name):
     return f"{v.label}, {v.unit}" if name not in LARGE else v.label
 
 
-NO_GROWTH_EFFECT = "In this model, trade, government consumption that is paid for and budgets change who spends and who owes, but not growth."
+NO_GROWTH_EFFECT = "In this model, trade, trade agreements, government consumption that is paid for and budgets change who spends and who owes, but not growth."
 
 
 def largest_gap(f, normal):
@@ -41,8 +41,8 @@ def largest_gap(f, normal):
 def show_policy(country, f, scenario, overrides=None, estimates=False):
     """What the short-term policies do, year by year, with likely ranges"""
     data = load_country(country, with_estimates(country, overrides) if estimates else overrides, until=f.start)
-    e = policy_effects(data, f.end - f.start, scenario)
-    print("\nShort-term effect of the policies, compared with no policy change. The ranges cover published studies and our own test on past policy changes:")
+    e = policy_effects(data, f.start, f.end - f.start, scenario)
+    print("\nEffect of " + ", ".join(n for n in EFFECTS if getattr(scenario, n)) + ", compared with no change. The ranges cover published studies and our own tests on past cases:")
     def cell(*values):
         middle, low, high = (f"{round(x, 1) + 0.0:+.1f}" for x in values)
         return f"{middle} ({low} to {high})"
@@ -55,7 +55,17 @@ def show_policy(country, f, scenario, overrides=None, estimates=False):
         print(f"Unemployment: {jobs.forecast[year]:.1f}% in {year} instead of {jobs.normal[year]:.1f}%.")
     if scenario.spending and data.code not in SPENDING_TESTED:
         print(f"{f.name} was not among the {len(SPENDING_TESTED)} countries in the spending test, so its effect is less certain.")
-    print("No reliable effect on inflation was found, so none is included.")
+    if scenario.spending or scenario.rate:
+        print("No reliable effect on inflation was found, so none is included.")
+
+
+def show_risk(f, normal):
+    """The risk of default, for countries with figures on their foreign debt"""
+    risk = f.economic.default_risk
+    if risk.isna().all():
+        return
+    text = f"\nRisk that the government defaults on private lenders abroad within three years: {risk[f.start]:.0f}% in {f.start} ({level(risk[f.start])}), and {risk[f.end]:.0f}% in {f.end} if this forecast holds"
+    print(text + (f" (without the change {normal.economic.default_risk[f.end]:.0f}%)." if normal is not None else "."))
 
 
 def show(f, normal, estimates=False):
@@ -91,7 +101,7 @@ def show(f, normal, estimates=False):
         gain = 100 * (f.table.gdp_real[f.end] / normal.table.gdp_real[f.end] - 1)
         year, gap = largest_gap(f, normal)
         print(f"\nGDP compared with the normal forecast: {gain:+.1f}% in {f.end}, and at most {gap:+.1f}% (in {year}). {NO_GROWTH_EFFECT}"
-              "\nThe ranges don't include doubts about the effect of the change itself.")
+              f"\nAllowing for doubt about the size of the change: {f.chances['change_low']:+.1f}% to {f.chances['change_high']:+.1f}% in {f.end}." if "change_low" in f.chances else "")
     guessed = [_label(n) for n, (source, _) in past_errors.RESULTS.items() if f.quality[source] not in MEASURED]
     if guessed:
         print(f"\nNo measured {f.start} value, so these start from estimates and are less certain than their ranges show: " + "; ".join(guessed))
@@ -100,17 +110,25 @@ def show(f, normal, estimates=False):
 def compare_presets(a):
     normal = forecast(a.country, a.start, a.years, a.data, models=a.models, estimates=a.latest)
     rows = {"normal forecast": (normal, "")}
-    rows |= {name: (forecast(a.country, a.start, a.years, a.data, s, a.models, estimates=a.latest), text) for name, (text, s) in PRESETS.items()}
+    dated = {name: (PRESETS[name][0], preset(name, normal.start, a.years)) for name in PRESETS}
+    left_out = {}
+    for name, (text, s) in dated.items():
+        try:
+            rows[name] = (forecast(a.country, a.start, a.years, a.data, s, a.models, estimates=a.latest), text)
+        except DataError as error:  # such as a default in a country without figures on its foreign debt
+            left_out[name] = error
     print(f"{normal.name}: what-if scenarios, {normal.start} to {normal.end}\n")
     out = {}
     for name, (f, text) in rows.items():
         end = f.table.loc[f.end]
         out[name] = {"growth %/year": f.growth()[0], "GDP vs normal %": 100 * (end.gdp_real / normal.table.gdp_real[f.end] - 1), "largest gap %": largest_gap(f, normal)[1], "consumption": end.household_consumption,
                      "investment": end.fixed_investment, "exports": end.exports, "government debt": end.government_debt, "inflation %": end.inflation}
+    for name, error in left_out.items():
+        print(f"{name}: {error}\n")
     print(pd.DataFrame.from_dict(out, orient="index").round(1).add(0.0).to_string())
     print(f"\nConsumption, investment, exports and debt are in % of GDP in {normal.end}. {NO_GROWTH_EFFECT}\n")
-    for name, (text, _) in PRESETS.items():
-        print(f"  {name:<16} {text}")
+    for name, (text, *_) in PRESETS.items():
+        print(f"  {name:<20} {text}")
 
 
 def main():
@@ -128,9 +146,16 @@ def main():
     changes = parser.add_argument_group("your own what-if", "changes compared with the normal forecast, such as --investment 5")
     units = {"productivity": "points of growth a year", "investment": "points of GDP", "government": "consumption, points of GDP", "budget": "balance, points of GDP",
              "schooling": "%% faster", "trade": "%% a year faster", "world": "growth in the first two years, points", "oil": "price, %%",
-             "spending": "extra government spending paid for by borrowing, points of GDP", "rate": "central bank interest rate in the first year, points"}
-    for f in fields(Scenario):
-        changes.add_argument(f"--{f.name}", type=float, default=0.0, metavar="X", help=f"{units[f.name]}, {LIMITS[f.name][0]} to {LIMITS[f.name][1]}")
+             "spending": "extra government spending paid for by borrowing, points of GDP", "rate": "central bank interest rate in the first year, points",
+             "loan_cost": "extra interest that lenders abroad ask for, points", "default": "the government defaults: part of its foreign debt cancelled, %%", "relief": "lenders agree to cancel part of it, %%",
+             "leak": "part of public investment lost to corruption, on top of today's, %%", "sanctions": "strength, 1 = average past sanctions", "agreement": "extra trade from an agreement after ten years, %%",
+             "dumping": "industry's output replaced by dumped imports, %%", "dumping_farming": "the same for farming, %%", "sale": "public infrastructure sold to foreign owners, %%",
+             "lease": "public infrastructure leased to them for 30 years, %%", "seizure": "public infrastructure handed to lenders in place of debt, %%", "management": "how much better the new owners run it, %%",
+             "energy": "energy shortage after ten years, %%", "energy_saving": "less energy needed for the same output, %% a year", "resources": "income from natural resources that runs out within ten years, %%"}
+    for n in NAMES:
+        changes.add_argument(f"--{n.replace('_', '-')}", type=float, default=0.0, metavar="X", help=f"{units[n]}, {LIMITS[n][0]} to {LIMITS[n][1]}" + (". Tested on past cases" if n in TESTED else ""))
+    changes.add_argument("--doubt", type=float, default=50, metavar="X", help="how unsure the size of an assumed change is: 50 means 80%% sure that it is within half. Tested effects use their likely range")
+    changes.add_argument("--when", nargs="+", action="append", default=[], metavar=("NAME FIRST", "LAST"), help="the years in which a change is on, such as --when spending 2028 2031. Without it, a change lasts from the first year to the end")
     a = parser.parse_args()
 
     if a.check:
@@ -141,12 +166,24 @@ def main():
     if a.compare:
         compare_presets(a)
         return
-    scenario = Scenario(**{f.name: getattr(a, f.name) for f in fields(Scenario)})
-    for name in a.scenario:
-        scenario += PRESETS[name][1]
-    result = forecast(a.country, a.start, a.years, a.data, scenario, a.models, estimates=a.latest)
-    show(result, forecast(a.country, a.start, a.years, a.data, models=a.models, estimates=a.latest) if scenario != Scenario() else None, a.latest)
-    if scenario.spending or scenario.rate:
+    timing = []
+    for name, *when in a.when:
+        if not 1 <= len(when) <= 2 or not all(x.isdigit() for x in when):
+            parser.error("--when needs the name of a change, its first year and, if it ends, its last year")
+        timing.append((name.replace("-", "_"), int(when[0]), int(when[1]) if len(when) > 1 else None))
+    scenario = Scenario(**{n: getattr(a, n) for n in NAMES}, timing=tuple(timing))
+    if a.scenario:
+        start = forecast(a.country, a.start, a.years, a.data, models=a.models, estimates=a.latest).start
+        for name in a.scenario:
+            scenario += preset(name, start, a.years)
+    result = forecast(a.country, a.start, a.years, a.data, scenario, a.models, estimates=a.latest, doubt=a.doubt / 100)
+    normal = forecast(a.country, a.start, a.years, a.data, models=a.models, estimates=a.latest) if scenario.used() != Scenario() else None
+    show(result, normal, a.latest)
+    show_risk(result, normal)
+    assumed = [n for n in NAMES if getattr(scenario, n) and n not in TESTED]
+    if assumed:
+        print("The size of these effects is an assumption, not tested on past cases: " + ", ".join(assumed) + ".")
+    if any(getattr(scenario, n) for n in EFFECTS):
         show_policy(a.country, result, scenario, a.data, a.latest)
     if a.export:
         pd.concat([result.table, result.low.add_suffix("_low"), result.high.add_suffix("_high")], axis=1).to_csv(a.export)

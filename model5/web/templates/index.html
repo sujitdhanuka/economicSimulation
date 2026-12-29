@@ -1,0 +1,87 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>A small economy of people and firms</title>
+<link rel="icon" href="data:,">
+<link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}">
+</head>
+<body>
+<header><h1>A small economy of people and firms</h1></header>
+<nav id="tabs" role="tablist" aria-label="Pages">
+  <button type="button" role="tab" id="tab-experiments" aria-controls="experiments">Experiments</button>
+  <button type="button" role="tab" id="tab-game" aria-controls="game">Run a country</button>
+  <button type="button" role="tab" id="tab-trust" aria-controls="trust">Can you trust it?</button>
+  <button type="button" role="tab" id="tab-how" aria-controls="how">How it works</button>
+</nav>
+<p id="error" role="alert" hidden></p>
+<main>
+<section id="experiments" role="tabpanel" aria-labelledby="tab-experiments">
+  <div class="card">
+    <h2>What happens if…</h2>
+    <div class="fields">
+      <label>Change <select id="change"></select></label>
+      <label><span id="unit">Size</span> <input id="size" type="number" step="0.5"></label>
+      <label>Economy <select id="country"><option value="">Typical</option></select></label>
+      <label>Runs <input id="runs" type="number" value="40" step="10"></label>
+      <button type="button" id="run">Run</button>
+    </div>
+    <p class="muted" id="about"></p>
+    <p class="muted" id="status" aria-live="polite"></p>
+  </div>
+  <div id="found" hidden>
+    <div class="card"><h2>In short</h2><p id="short"></p></div>
+    <div class="grid" id="charts"></div>
+    <details class="card"><summary>Numbers</summary><div class="wide"><table id="numbers"></table></div></details>
+  </div>
+</section>
+<section id="game" role="tabpanel" aria-labelledby="tab-game" hidden>
+  <div class="card">
+    <h2>Run a country for eight years</h2>
+    <p>Three surprises will come. A twin country with the same luck gets no policies, so you can see what your choices changed.</p>
+    <div class="fields"><label>Country <select id="game-country"></select></label><button type="button" id="new-game">New game</button></div>
+    <p class="muted" id="best"></p>
+    <p class="muted" id="game-status" aria-live="polite"></p>
+  </div>
+  <div id="board" hidden>
+    <div class="card" id="choices">
+      <h2 id="year"></h2>
+      <p id="news"></p>
+      <div id="policies"></div>
+      <p id="cost"></p>
+      <button type="button" id="play">Play this year</button>
+    </div>
+    <div class="card" aria-live="polite"><h2 id="score"></h2><p id="parts"></p></div>
+    <div class="grid" id="game-charts"></div>
+  </div>
+</section>
+<section id="trust" role="tabpanel" aria-labelledby="tab-trust" hidden>
+  <div class="card"><h2>Does it behave like real economies?</h2><p id="facts-text"></p><div class="wide"><table id="facts"></table></div></div>
+  <div class="card"><h2>Can it forecast?</h2><p id="test-text"></p><div class="wide"><table id="test"></table></div></div>
+</section>
+<section id="how" role="tabpanel" aria-labelledby="tab-how" hidden>
+  <div class="card">
+    <h2>How it works</h2>
+    <p>1,000 households and 100 firms, one bank, a government and a central bank. They act month by month, in random order:</p>
+    <ol>
+      <li>Firms plan how much to make from what they sold, and hire or dismiss workers. They raise prices when goods run short.</li>
+      <li>People without a job look for one. Some workers move to firms that pay more.</li>
+      <li>Firms borrow to pay wages and build machines. The bank lends less to firms with much debt.</li>
+      <li>Households compare the prices of a few firms and buy. They save the rest.</li>
+      <li>Firms that can't pay go bankrupt. The bank bears the loss, and a new firm starts.</li>
+      <li>The government taxes, buys, and supports people without a job. The central bank raises its interest rate when prices rise too fast.</li>
+    </ol>
+    <p>Booms, slumps and bankruptcies are not programmed. They come out of what everyone does. All money is counted: what one pays, another receives.</p>
+    <h2>Limits</h2>
+    <ul>
+      <li>Only totals of a real country are used: growth, prices, jobs and government. There are no figures here on single households or firms, so how they differ is an assumption.</li>
+      <li>No trade with other countries, no housing, no share prices.</li>
+      <li>Use it to see how effects spread, not to predict numbers. The game is a game.</li>
+    </ul>
+  </div>
+</section>
+</main>
+<script src="{{ url_for('static', filename='app.js') }}"></script>
+</body>
+</html>

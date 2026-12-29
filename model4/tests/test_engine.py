@@ -9,6 +9,8 @@ from model4.engine.growth import growth_sources
 from model4.engine.population import WORKING, Population, survival
 from model4.engine.productivity import fit_rule, schooling_from_skills, skills_index
 
+NO_DEBT_FIGURES = ["default_risk", "debt_payments"]  # empty for countries without figures on their foreign debt
+
 
 @pytest.fixture(autouse=True)
 def offline(monkeypatch):
@@ -87,7 +89,7 @@ def test_zero_productivity_weight_keeps_productivity_constant(india):
 def test_no_blanks_for_other_start_years(year):
     result = simulate(load_country("India", until=year), year, year + 15)
     # the start year has no earlier year to measure changes from
-    assert np.isfinite(result.iloc[1:].to_numpy()).all() and (result.output > 0).all()
+    assert np.isfinite(result.iloc[1:].drop(columns=NO_DEBT_FIGURES).to_numpy()).all() and (result.output > 0).all()
 
 
 def test_survival_matches_life_expectancy():

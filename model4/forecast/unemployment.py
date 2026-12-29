@@ -6,7 +6,8 @@ import numpy as np
 import pandas as pd
 
 from ..data import sources
-from ..engine.policy import effects
+from ..engine.events import Plan
+from ..engine.policy import EFFECTS, effects
 
 # 80% range by years ahead: log of actual / forecast in 187 countries since 1995. In countries left out, it held 79 to 82% of the time
 LOW = (-0.150, -0.251, -0.326, -0.385, -0.444, -0.486, -0.541, -0.574, -0.607, -0.635)
@@ -20,9 +21,11 @@ def income_group(code):
     return table.get(code)
 
 
-def policy_effects(data, years, scenario):
-    """The effect of the policies in a scenario on GDP and unemployment, with likely ranges"""
-    return effects(scenario.spending, scenario.rate, years, income_group(data.code))
+def policy_effects(data, start, years, scenario):
+    """The effect of spending, interest rates, a default and sanctions on GDP and unemployment, with likely ranges"""
+    scenario = scenario.used()
+    plan = Plan([(n, getattr(scenario, n)) for n in EFFECTS], scenario.timing, start, years)
+    return effects(plan, income_group(data.code))
 
 
 def forecast_unemployment(data, start, years, scenario):
@@ -30,7 +33,7 @@ def forecast_unemployment(data, start, years, scenario):
     known = data.values.unemployment.where(data.quality.unemployment.isin(MEASURED)).loc[start - OLDEST:start].dropna()
     if known.empty:
         return None
-    now, change = float(known.iloc[-1]), policy_effects(data, years, scenario).unemployment
+    now, change = float(known.iloc[-1]), policy_effects(data, start, years, scenario).unemployment
     table = pd.DataFrame({"normal": now, "forecast": now}, index=range(start, start + years + 1))
     table.loc[start + 1:, "forecast"] = np.clip(now + change.to_numpy(), 0, 100)
     for name, ends in (("low", LOW), ("high", HIGH)):

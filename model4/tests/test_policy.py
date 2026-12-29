@@ -6,6 +6,7 @@ import pytest
 from model4.calibration import policy as evidence
 from model4.data import DataError, load_country, sources
 from model4.engine import check_accounts, simulate
+from model4.engine.events import Plan
 from model4.engine.policy import RATE, SPENDING, demand, effects
 from model4.forecast import Scenario, forecast
 from model4.forecast.past_errors import FORECAST
@@ -23,6 +24,10 @@ def offline(monkeypatch):
 def engine(code, **changes):
     data = load_country(code)
     return simulate(data, data.last_data_year, data.last_data_year + 10, apply(Scenario(**changes), FORECAST))
+
+
+def plan(years=10, **sizes):
+    return Plan(sizes, (), 0, years)
 
 
 def gap(code, **changes):
@@ -46,7 +51,7 @@ def test_size_and_timing_are_as_estimated():
 
 def test_no_policy_changes_nothing():
     pd.testing.assert_frame_equal(engine("IND"), engine("IND", spending=0, rate=0))
-    assert (demand(0, 0, 10) == 0).all()
+    assert (demand(plan()) == 0).all()
 
 
 def test_spending_is_borrowed_and_stays():
@@ -83,10 +88,10 @@ def test_larger_changes_than_ever_tested_are_refused():
 
 def test_ranges_contain_the_effect():
     for spending, rate in ((1, 0), (-2, 0), (0, 3), (0, -3), (2, 3), (-4, 5)):
-        e = effects(spending, rate, 10, "High income")
+        e = effects(plan(spending=spending, rate=rate), "High income")
         assert (e.gdp_low <= e.gdp).all() and (e.gdp <= e.gdp_high).all()
         assert (e.unemployment_low <= e.unemployment).all() and (e.unemployment <= e.unemployment_high).all()
-    both, one = effects(1, 1, 10), effects(1, 0, 10)
+    both, one = effects(plan(spending=1, rate=1)), effects(plan(spending=1))
     assert (both.gdp_high - both.gdp_low >= one.gdp_high - one.gdp_low - 1e-9).all()
 
 

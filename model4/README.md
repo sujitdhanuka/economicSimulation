@@ -21,7 +21,7 @@ Then open http://127.0.0.1:5004. It runs on your computer only and can't be reac
 
 The page opens with the forecast in one sentence. The rest is in tabs:
 
-- **Forecast**: the main results, with all 23 charts and a table one click away
+- **Forecast**: the main results, with all 23 charts and a table one click away, and two more on foreign debt where there are figures
 - **What if**: changes and starting values, with their effect always in view
 - **Past accuracy**: the models learn from the training years, then simulate the years after them without looking at what happened, next to the real numbers
 - **Latest data**: the newest yearly and quarterly figures
@@ -35,7 +35,7 @@ The page opens with the forecast in one sentence. The rest is in tabs:
 - show single runs, each model, or give the simulation the actual world growth and oil price
 - open any chart in a larger window with the zoom icon in its corner
 - change the starting values of the simulation or the forecast: 15 main ones, and 24 more under Advanced
-- try a ready-made or your own "what if" change, including government spending and the central bank's interest rate
+- try a ready-made or your own "what if" change, such as government spending, a debt crisis, sanctions or an energy shortage, and choose the years in which it starts and ends
 - see the newest yearly and quarterly figures, and the IMF's outlook next to the forecast
 - choose the year the forecast starts from: an earlier one, to compare it with what really happened, or this year with the IMF's estimates
 - switch to quarterly data, to simulate and forecast quarter by quarter
@@ -178,7 +178,7 @@ Some published values can't be right, such as Somalia's government debt of over 
 
 ## Sources
 
-- World Bank: World Development Indicators, Worldwide Governance Indicators, population projections (CC BY 4.0), and Barro-Lee schooling data
+- World Bank: World Development Indicators, Worldwide Governance Indicators, International Debt Statistics, population projections (CC BY 4.0), and Barro-Lee schooling data
 - Penn World Table 11.0, Groningen Growth and Development Centre (CC BY 4.0), doi:10.34894/FABVLR
 - Our World in Data: crude oil price
 - International Monetary Fund: World Economic Outlook, and quarterly national accounts, prices, labour, balance of payments, interest and exchange rates (data.imf.org)
@@ -276,6 +276,8 @@ python -m model4.forecast India --compare                   # all ready-made sce
 python -m model4.forecast India --scenario reforms          # one scenario; repeat to combine several
 python -m model4.forecast India --investment 5 --oil 50     # your own changes (see --help)
 python -m model4.forecast India --rate 2 --spending -1      # short-term policy, with its effect year by year
+python -m model4.forecast India --spending 2 --when spending 2028 2031     # only in these years
+python -m model4.forecast Pakistan --scenario debt-crisis   # events, described below
 python -m model4.forecast --check                           # how often the 80% ranges were right
 ```
 
@@ -296,12 +298,31 @@ The ranges come from past simulations of 112 countries (start years 1975 to 2020
 
 ### Scenarios
 
-Scenarios show what the model does when one thing changes. They are not predictions, and the ranges don't cover doubts about the size of the effect.
+Scenarios show what the model does when one thing changes. They are not predictions.
 
+- Every change can start and end in chosen years. Without that, it lasts from the first year to the end, except world growth, which changes for two years.
 - Productivity, investment and schooling change growth. World growth causes a slump that fades.
 - Dearer oil raises output only for countries with large resource income. Elsewhere it only raises prices for a while.
 - Trade, government consumption that is paid for and budgets change who spends and who owes, but not growth. In reality they may well affect it.
 - Extra government spending (borrowed) and the central bank's interest rate move growth and unemployment for a few years, as described next.
+
+#### Random effect sizes and chances
+
+A scenario is also run with 24 other effect sizes, and the 500 runs are spread over them:
+
+- Interest rate, government spending, default and sanctions get a size from their likely range (see below).
+- For all other changes you choose how sure you are of the size: "within half" (`--doubt 50`, the usual setting) means 80% sure that it is within half of what you entered.
+- The middle line doesn't change. The ranges hardly grow, because general uncertainty is much larger than doubt about one change.
+- Forecasts without a change are the same as before.
+
+The page then shows the chance that the economy is smaller at the end than at the start, and the chance of at least one year of shrinking.
+In 278 past ten-year forecasts, the first was given 10% on average and came true in 10%. The second was given 65% and came true in 73%, so it is somewhat too low.
+Single chances are rougher than these averages: economies given 15 to 30% were smaller after ten years in only 8% of 52 cases.
+
+### The game "Beat the model"
+
+Open **Play** in the web app. You see 15 years of a hidden country and a few clues, and guess how fast it grew in the next ten. Then you see what happened and what the model said without
+knowing it. A perfect guess is worth 100 points, and each point of growth a year that you are off costs 25. The score stays in your browser.
 
 ### Short-term policy
 
@@ -329,6 +350,43 @@ Both effects then fade. The likely range covers published studies and our own te
 
 **Unemployment** has its own simple forecast: it stays where it is. That missed by least among the rules tested on 187 countries. Its 80% range held 79 to 82% of the time in countries left out. There is no simulated past for it.
 
+### Events
+
+"Tested" means that the size beats "no effect" in at least 90% of random draws of countries, as for short-term policy. Everything else is an assumption: it shows what would follow if the size were right.
+Assumptions never enter the normal forecast, and the page and the command name them.
+
+| Event | What it does | Size |
+|---|---|---|
+| Default | Cancels part of the government's foreign debt. No new loans from abroad for four years, and less investment | GDP -5.2% at its peak in years 4 and 5, likely -9.5 to -3.3%, then fading. **Tested** |
+| Lenders abroad ask more interest | A quarter of the foreign debt takes on the new rate each year. Lenders ask even more as payments grow, and stop when the risk of default passes 30% | Assumption |
+| Agreed debt relief | Cancels debt without the losses of a default | Assumption |
+| Corruption | Part of public investment is paid for but builds nothing | Assumption |
+| Sanctions | Less trade and foreign investment, and frozen reserves. No recovery in the first three years after they end | GDP -2.8%, from published studies. Assumption |
+| Trade agreement | More exports and imports over ten years. No effect on GDP | Assumption |
+| Dumping | Cheap imports replace part of industry or farming. Half of that isn't made up for elsewhere. Prices fall once | Assumption |
+| Infrastructure sold, leased or taken by lenders | Lowers debt now, but the profits then go abroad. New owners may run it better or worse | Assumption |
+| Energy shortage | Costs little at first and much more when large. Saving energy makes up for part of it | Assumption |
+| Natural resources run out | Takes away that part of the country's income within ten years | Assumption |
+
+Events with foreign debt only work for countries that report it to the World Bank, mostly developing ones. Trade events are with the rest of the world as a whole, not with single countries.
+
+**Risk of default.** The page shows how likely the government is to default on private lenders abroad within three years, from three warning signs: payments on foreign debt, reserves and growth.
+In countries left out of the estimate, a high level (12% or more) came before 52% of defaults, and was a false alarm in 14% of the other years. So it misses about half. It isn't meant for countries that are in default already.
+
+**What was tested.** `python -m model4.calibration.events`, about two minutes:
+
+| Question | Result | Used |
+|---|---|---|
+| Does GDP fall after a default? (119 defaults, 74 countries) | -5.2%, beats "no effect" 94% | Yes |
+| Does investment fall? | -2.7 points of GDP, 95% | Yes |
+| Does trade grow after a trade agreement? | No clear effect, 0% | Only as an assumption |
+| Does GDP grow after one? | No, 37% | No |
+| Do countries with weak control of corruption need a wider range? | GDP fell below the range 15% of the time instead of 10%, but a wider range is better in only 81% of draws | No. The page mentions it |
+
+- Sanctions could not be tested, because the databases of past sanctions can only be had by registering or accepting terms.
+- A default often comes with a bank, currency or political crisis. The test can't tell these apart, so its loss includes part of theirs.
+- The files behind these tests are not in this repository. The start of `calibration/events.py` says where to get them.
+
 ### Known limits
 
 - Neither the full economy nor calibration made GDP growth more accurate than the Phase 2 engine. They add the rest of the picture.
@@ -336,6 +394,8 @@ Both effects then fade. The likely range covers published studies and our own te
 - A few start years have a published capital stock far too small for the economy, such as Azerbaijan in 1990. Growth is then much too fast at first. The program warns about it.
 - Government debt can fall below zero for countries with lasting surpluses, such as Norway. That means the government has savings.
 - Short-term policy leaves out taxes and inflation, and treats a boom and a slump alike. Studies find that spending works better in a slump.
+- Not in the model: black markets, foreign aid, competing groups in a society, and trade between named countries.
+- The risk of default later in a forecast depends on the forecast itself, so it is less reliable than today's.
 - Productivity is hard to predict. Reforms, wars and crises are not in the model.
 - Investment booms like India's are only partly captured.
 - Household consumption absorbs the errors of everything else, so it is no more accurate than assuming no change.

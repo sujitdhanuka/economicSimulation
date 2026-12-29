@@ -168,3 +168,24 @@ def test_the_script_expects_missing_unemployment_lines(client):
     assert set(lines) == {"actual", "forecast", "low", "high"}
     script = client.get("/static/app.js").text
     assert "s[`forecast_${m}`][end]" not in script and "s.sim[now]" in script and ".filter(n => r.series[n].sim)" in script
+
+
+def test_events_with_years(client):
+    r = run(client, country="PAK", start=2000, scenario={"default": 40, "spending": 1}, when={"default": [2028, None], "spending": [2027, 2029]}).json
+    assert r["events"] == [dict(label="Extra government spending, borrowed", first=2027, last=2029, year=False), dict(label="Default: foreign debt cancelled", first=2028, last=None, year=True)]
+    at, gdp = r["at"], r["series"]["gdp_real"]
+    assert gdp["forecast"][at["begin"] + 1] == gdp["normal"][at["begin"] + 1] and gdp["forecast"][at["begin"] + 4] < gdp["normal"][at["begin"] + 4]
+    risk = r["series"]["default_risk"]
+    assert r["risk"]["level"] == "raised" and r["risk"]["now"] == pytest.approx(risk["forecast"][at["begin"]], abs=0.06) and risk["actual"][at["begin"]] == pytest.approx(risk["forecast"][at["begin"]])
+    assert r["assumed"] == [] and r["weak_control"] is True
+
+
+def test_assumptions_are_named_and_countries_without_debt_figures_have_no_risk(client):
+    r = run(client, country="USA", start=2000, scenario={"sanctions": 1}).json
+    assert r["assumed"] == ["Sanctions"] and r["risk"] is None and "default_risk" not in r["series"] and r["weak_control"] is False and r["events"] == []
+    assert run(client, country="USA", start=2000, scenario={"default": 40}).status_code == 400
+
+
+@pytest.mark.parametrize("when", [{"spending": [2020, None]}, {"spending": [2030, 2028]}, {"spending": ["2028", None]}, {"spending": [2028]}, {"spending": 2028}, {"other": [2028, None]}, [2028], {"spending": [True, None]}])
+def test_wrong_years_of_a_change(client, when):
+    assert run(client, start=2000, scenario={"spending": 1}, when=when).status_code == 400
